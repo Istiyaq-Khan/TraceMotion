@@ -11,6 +11,16 @@
 
 ---
 
+## 🎬 Demo (Made with TraceMotion)
+
+*Recorded in **OBS Studio** and automatically animated in **Adobe After Effects** using TraceMotion (smart auto-zoom, spring cursor physics, click ripples, rounded window framing, and backdrop wallpaper).*
+
+<video src="demo/tracemotion-demo.mp4" controls autoplay loop muted playsinline width="100%"></video>
+
+> **Watch directly:** [demo/tracemotion-demo.mp4](demo/tracemotion-demo.mp4)
+
+---
+
 ## 🌟 Overview
 
 **TraceMotion** is an open-source, decoupled capture and motion graphics pipeline. It allows creators, software engineers, and motion designers to record pristine, 60 FPS uncompressed screen footage in **OBS Studio** while capturing high-frequency cursor coordinates, clicks, and visual states into a synchronized sidecar file (`.cursor.json`). 
