@@ -26,3 +26,6 @@ jobs:
 
       - name: Test Rig Generation Engine & Mock AE DOM
         run: node scripts/test_build_rig.js
+
+      - name: Test Zoom-Compensated Straight-Line Math
+        run: node scripts/test_zoom_math.js

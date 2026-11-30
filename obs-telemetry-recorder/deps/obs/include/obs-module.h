@@ -47,6 +47,39 @@ extern "C" {
 
 typedef struct obs_output obs_output_t;
 typedef struct obs_data obs_data_t;
+typedef struct obs_source obs_source_t;
+typedef struct obs_scene obs_scene_t;
+typedef struct obs_scene_item obs_sceneitem_t;
+
+struct vec2 {
+    float x;
+    float y;
+};
+
+struct obs_sceneitem_crop {
+    int left;
+    int top;
+    int right;
+    int bottom;
+};
+
+enum obs_bounds_type {
+    OBS_BOUNDS_NONE,
+    OBS_BOUNDS_STRETCH,
+    OBS_BOUNDS_SCALE_INNER,
+    OBS_BOUNDS_SCALE_OUTER,
+    OBS_BOUNDS_SCALE_TO_WIDTH,
+    OBS_BOUNDS_SCALE_TO_HEIGHT,
+    OBS_BOUNDS_MAX_ONLY,
+};
+
+#ifndef OBS_ALIGN_CENTER
+#define OBS_ALIGN_CENTER (0)
+#define OBS_ALIGN_LEFT   (1 << 0)
+#define OBS_ALIGN_RIGHT  (1 << 1)
+#define OBS_ALIGN_TOP    (1 << 2)
+#define OBS_ALIGN_BOTTOM (1 << 3)
+#endif
 
 enum video_format {
     VIDEO_FORMAT_NONE,
@@ -122,9 +155,36 @@ void blog(int log_level, const char *format, ...);
 bool obs_get_video_info(struct obs_video_info *ovi);
 obs_data_t *obs_output_get_settings(const obs_output_t *output);
 const char *obs_data_get_string(obs_data_t *data, const char *name);
+int64_t obs_data_get_int(obs_data_t *data, const char *name);
+bool obs_data_get_bool(obs_data_t *data, const char *name);
 void obs_data_release(obs_data_t *data);
 void obs_output_release(obs_output_t *output);
 void bfree(void *ptr);
+
+obs_scene_t *obs_scene_from_source(const obs_source_t *source);
+void obs_scene_enum_items(obs_scene_t *scene,
+                          bool (*callback)(obs_scene_t *, obs_sceneitem_t *, void *),
+                          void *param);
+void obs_sceneitem_group_enum_items(obs_sceneitem_t *group,
+                                    bool (*callback)(obs_scene_t *, obs_sceneitem_t *, void *),
+                                    void *param);
+bool obs_sceneitem_visible(const obs_sceneitem_t *item);
+bool obs_sceneitem_is_group(const obs_sceneitem_t *item);
+obs_source_t *obs_sceneitem_get_source(const obs_sceneitem_t *item);
+void obs_sceneitem_get_crop(const obs_sceneitem_t *item, struct obs_sceneitem_crop *crop);
+void obs_sceneitem_get_pos(const obs_sceneitem_t *item, struct vec2 *pos);
+void obs_sceneitem_get_scale(const obs_sceneitem_t *item, struct vec2 *scale);
+uint32_t obs_sceneitem_get_alignment(const obs_sceneitem_t *item);
+enum obs_bounds_type obs_sceneitem_get_bounds_type(const obs_sceneitem_t *item);
+void obs_sceneitem_get_bounds(const obs_sceneitem_t *item, struct vec2 *bounds);
+uint32_t obs_sceneitem_get_bounds_alignment(const obs_sceneitem_t *item);
+
+const char *obs_source_get_id(const obs_source_t *source);
+const char *obs_source_get_name(const obs_source_t *source);
+uint32_t obs_source_get_width(obs_source_t *source);
+uint32_t obs_source_get_height(obs_source_t *source);
+obs_data_t *obs_source_get_settings(const obs_source_t *source);
+void obs_source_release(obs_source_t *source);
 
 #ifdef __cplusplus
 }

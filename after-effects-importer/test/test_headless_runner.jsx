@@ -2,7 +2,8 @@
  * TraceMotion Headless Test Runner - Logs results directly to disk
  */
 (function () {
-    var logPath = "D:/all my code/TraceMotion/after-effects-importer/test/test_results.log";
+    var baseDir = (typeof $.fileName !== "undefined" && $.fileName) ? (new File($.fileName)).parent.fsName : Folder.current.fsName;
+    var logPath = baseDir + "/test_results.log";
     var logF = new File(logPath);
     logF.open("w");
     logF.close();
@@ -21,9 +22,12 @@
         log("Host: After Effects v" + ((typeof app !== "undefined" && app.version) ? app.version : "Unknown"));
         log("=========================================");
 
-        var scriptFile = new File("D:/all my code/TraceMotion/after-effects-importer/TraceMotionImporter.jsx");
+        var scriptFile = new File(baseDir + "/../TraceMotionImporter.jsx");
         if (!scriptFile.exists) {
-            log("❌ FAIL: Importer script not found at " + scriptFile.fsName);
+            scriptFile = new File(Folder.current.fsName + "/after-effects-importer/TraceMotionImporter.jsx");
+        }
+        if (!scriptFile.exists) {
+            log("❌ FAIL: Importer script not found near " + baseDir);
             return;
         }
 

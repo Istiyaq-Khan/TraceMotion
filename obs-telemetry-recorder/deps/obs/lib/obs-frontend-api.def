@@ -1,6 +1,7 @@
-LIBRARY obs-frontend-api.dll 
-EXPORTS 
-    obs_frontend_add_event_callback 
-    obs_frontend_remove_event_callback 
-    obs_frontend_get_recording_output 
+LIBRARY obs-frontend-api.dll
+EXPORTS
+    obs_frontend_add_event_callback
+    obs_frontend_remove_event_callback
+    obs_frontend_get_recording_output
     obs_frontend_get_last_recording
+    obs_frontend_get_current_scene

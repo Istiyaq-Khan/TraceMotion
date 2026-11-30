@@ -4,7 +4,8 @@
 # =====================================================================
 
 param (
-    [string]$Version = "v1.0.0"
+    [string]$Version = "v1.0.0",
+    [switch]$SkipObsBuild = $false
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,7 +17,7 @@ Write-Host " Packaging TraceMotion Release: $Version" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # 1. Run validation tests first
-Write-Host "`n[1/3] Running automated validation tests..." -ForegroundColor Yellow
+Write-Host "`n[1/4] Running automated validation tests..." -ForegroundColor Yellow
 & node "$rootDir/scripts/test_es3_panel.js"
 if ($LASTEXITCODE -ne 0) {
     Write-Error "test_es3_panel.js failed! Aborting release packaging."
@@ -25,17 +26,34 @@ if ($LASTEXITCODE -ne 0) {
 if ($LASTEXITCODE -ne 0) {
     Write-Error "test_build_rig.js failed! Aborting release packaging."
 }
+& node "$rootDir/scripts/test_zoom_math.js"
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "test_zoom_math.js failed! Aborting release packaging."
+}
 Write-Host "All tests passed cleanly!" -ForegroundColor Green
 
-# 2. Prepare dist directory
+# 2. Build OBS Studio Native Plugin via portable build.bat
+$dllSrc = "$rootDir/obs-telemetry-recorder/build/tracemotion-obs.dll"
+if (-not $SkipObsBuild) {
+    Write-Host "`n[2/4] Building OBS Studio Plugin (tracemotion-obs.dll)..." -ForegroundColor Yellow
+    & cmd /c "`"$rootDir\obs-telemetry-recorder\build.bat`""
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "obs-telemetry-recorder\build.bat failed! Aborting release packaging."
+    }
+}
+if (-not (Test-Path $dllSrc)) {
+    Write-Error "Could not find built plugin at $dllSrc"
+}
+
+# 3. Prepare dist directory
 $distDir = Join-Path $rootDir "dist"
 if (Test-Path $distDir) {
     Remove-Item -Path $distDir -Recurse -Force
 }
 New-Item -ItemType Directory -Path $distDir | Out-Null
 
-# 3. Package After Effects ScriptUI Panel ZIP
-Write-Host "`n[2/3] Packaging After Effects ScriptUI Panel..." -ForegroundColor Yellow
+# 4. Package After Effects ScriptUI Panel ZIP
+Write-Host "`n[3/4] Packaging After Effects ScriptUI Panel..." -ForegroundColor Yellow
 $aeStaging = Join-Path $distDir "TraceMotion-AfterEffects-Panel"
 New-Item -ItemType Directory -Path $aeStaging | Out-Null
 Copy-Item "$rootDir/after-effects-importer/TraceMotionImporter.jsx" -Destination $aeStaging
@@ -63,17 +81,12 @@ Compress-Archive -Path "$aeStaging/*" -DestinationPath $aeZip -Force
 $aeSizeMB = [math]::Round((Get-Item $aeZip).Length / 1MB, 2)
 Write-Host "  -> Created: $aeZip ($aeSizeMB MB)" -ForegroundColor Green
 
-# 4. Package OBS Studio Plugin ZIP
-Write-Host "`n[3/3] Packaging OBS Studio Plugin..." -ForegroundColor Yellow
+# 5. Package OBS Studio Plugin ZIP
+Write-Host "`n[4/4] Packaging OBS Studio Plugin..." -ForegroundColor Yellow
 $obsStaging = Join-Path $distDir "TraceMotion-OBS-Plugin"
 New-Item -ItemType Directory -Path $obsStaging | Out-Null
 
-$dllSrc = "$rootDir/obs-telemetry-recorder/build/tracemotion-obs.dll"
-if (Test-Path $dllSrc) {
-    Copy-Item $dllSrc -Destination $obsStaging
-} else {
-    Write-Warning "Could not find $dllSrc - skipping DLL copy"
-}
+Copy-Item $dllSrc -Destination $obsStaging
 Copy-Item -Path "$rootDir/obs-telemetry-recorder/data" -Destination $obsStaging -Recurse
 Copy-Item "$rootDir/install_obs_plugin.bat" -Destination $obsStaging
 Copy-Item "$rootDir/HOW_TO_INSTALL.txt" -Destination $obsStaging

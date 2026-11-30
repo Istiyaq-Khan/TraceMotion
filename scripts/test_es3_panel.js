@@ -3,7 +3,10 @@ const path = require('path');
 const assert = require('assert');
 
 const jsxPath = path.resolve(__dirname, '../after-effects-importer/TraceMotionImporter.jsx');
+const aeDir = path.resolve(__dirname, '../after-effects-importer');
 const code = fs.readFileSync(jsxPath, 'utf8');
+
+assert(!code.includes('D:/all my code') && !code.includes('D:\\\\all my code'), 'TraceMotionImporter.jsx must not contain hardcoded developer workspace paths');
 
 function makeDimension(w, h) {
     const arr = [w, h];
@@ -92,6 +95,33 @@ function makeControl(type, bounds, text) {
 const mockPanel = makeControl('panel', [0, 0, 350, 650], 'TraceMotion Studio');
 mockPanel.toString = () => '[object Panel]';
 
+function makeMockFile(filePath) {
+    const cleanPath = String(filePath || '');
+    const exists = fs.existsSync(cleanPath) && fs.statSync(cleanPath).isFile();
+    return {
+        name: path.basename(cleanPath),
+        fsName: cleanPath,
+        exists: exists,
+        parent: null
+    };
+}
+
+function makeMockFolder(dirPath) {
+    const cleanDir = String(dirPath || '');
+    const exists = fs.existsSync(cleanDir) && fs.statSync(cleanDir).isDirectory();
+    const parentDir = cleanDir ? path.dirname(cleanDir) : '';
+    return {
+        name: path.basename(cleanDir),
+        fsName: cleanDir,
+        exists: exists,
+        parent: (parentDir && parentDir !== cleanDir) ? makeMockFolder(parentDir) : null
+    };
+}
+
+const mockFileCtor = function (name) { return makeMockFile(name); };
+const mockFolderCtor = function (name) { return makeMockFolder(name); };
+mockFolderCtor.current = makeMockFolder(aeDir);
+
 const mockContext = {
     Array: Array,
     Math: Math,
@@ -101,8 +131,8 @@ const mockContext = {
     RegExp: RegExp,
     Date: Date,
     JSON: JSON,
-    File: function (name) { return { name: name, fsName: name, exists: false }; },
-    Folder: function (name) { return { name: name, fsName: name, exists: false }; },
+    File: mockFileCtor,
+    Folder: mockFolderCtor,
     ScriptUI: {
         BrushType: { SOLID_COLOR: 1 },
         PenType: { SOLID_COLOR: 1 },
@@ -173,6 +203,7 @@ for (const w of widths) {
         win._layoutResponsive();
         const vpWCursor = refs.scrollViewport.bounds[2] - refs.scrollViewport.bounds[0];
         assert(refs.cursorDropdown.preferredSize[0] >= vpWCursor - 4, `At width ${w}, cursorDropdown must fill cursor viewport`);
+        assert(refs.chkVectorSvg && refs.chkVectorSvg.preferredSize[0] >= vpWCursor - 4, `At width ${w}, chkVectorSvg must fill cursor viewport`);
     } else {
         assert(refs.tabBar.visible === false, 'Tab bar must hide in wide 2-column mode');
         assert(refs.tabSetup.visible && refs.tabCursor.visible && refs.tabFrame.visible, 'All 3 sections visible in wide mode');
@@ -183,6 +214,27 @@ for (const w of widths) {
     }
 }
 
+// Test 13-state cursor pack file resolution (.png and .svg) and animated wallpaper lookup
+const all13States = [
+    'arrow', 'pointer', 'text', 'crosshair',
+    'open-hand', 'closed-hand', 'resize-ew', 'resize-ns',
+    'resize-nwse', 'resize-nesw', 'not-allowed', 'wait', 'help'
+];
+for (const pack of ['tahoe', 'macos', 'windows11']) {
+    for (const st of all13States) {
+        const pngFile = TM.getCursorAssetFile(pack, st, false);
+        assert(pngFile && pngFile.exists && pngFile.name.endsWith('.png'), `Missing PNG for ${pack}/${st}: ${pngFile && pngFile.fsName}`);
+        const svgFile = TM.getCursorAssetFile(pack, st, true);
+        assert(svgFile && svgFile.exists && svgFile.name.endsWith('.svg'), `Missing SVG for ${pack}/${st}: ${svgFile && svgFile.fsName}`);
+    }
+}
+const customSvg = TM.getCursorAssetFile('custom', 'arrow', true);
+assert(customSvg && customSvg.exists && customSvg.name === 'minimal-cursor.svg', 'Figma Minimal SVG cursor must resolve');
+
+const wispyWp = TM.getWallpaperAssetFile('wispysky.mp4');
+assert(wispyWp && wispyWp.exists && wispyWp.name === 'wispysky.mp4', 'wispysky.mp4 video wallpaper must resolve cleanly');
+assert(TM.RECORDLY_WALLPAPERS.some(w => w.id === 'wispysky' && w.isVideo === true), 'RECORDLY_WALLPAPERS must include wispysky motion entry');
+
 // Test compact short height (310x320)
 win.size = makeDimension(310, 320);
 win.bounds = [0, 0, 310, 320];
@@ -190,4 +242,4 @@ win._selectTab('setup');
 win._layoutResponsive();
 assert((win._refs.previewCanvas.bounds[3] - win._refs.previewCanvas.bounds[1]) === 38, 'Short dock must compact preview canvas to 38px');
 
-console.log('ES3 Execution, Text Centering & Responsive Layout Tests passed successfully!');
+console.log('ES3 Execution, Text Centering, 13-State Cursors, Video Wallpaper & Responsive Layout Tests passed successfully!');

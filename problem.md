@@ -40,11 +40,11 @@ This document tracks every defect, UX gap, and architectural limitation identifi
 - **Root Cause:** `CMakeLists.txt` standalone fallback points to `${CMAKE_CURRENT_SOURCE_DIR}/../../deps/obs/include` (two directories too high) instead of `${CMAKE_CURRENT_SOURCE_DIR}/deps/obs/include`. `telemetry_worker.cpp` passes `char` directly to `tolower(c)` without casting to `unsigned char`.
 - **Fix Direction:** Fix the CMake include path and cast `static_cast<unsigned char>(c)`.
 
-### P1.6 `[OPEN]` Multi-Monitor & Window Capture Source Crop Offset (`sourceX`, `sourceY`) Hardcoded to `0`
-- **Files:** `obs-telemetry-recorder/src/main.cpp` (lines 63–91)
-- **Root Cause:** `main.cpp` inspects `obs_get_video_info` for canvas width/height, leaving `canvas.sourceX = 0` and `canvas.sourceY = 0`.
-- **Impact:** Recording a secondary monitor or cropped Window Capture source clamps normalized cursor coordinates `[0, 1]` to the primary monitor's `(0, 0)` origin rather than the captured source rectangle.
-- **Contributor Fix Hint:** Enumerate active scene sources via OBS libobs scene/source properties (`obs_frontend_get_current_scene`) or capture monitor bounds (`MonitorFromPoint` / `obs_source_get_settings`) to populate `sourceX`, `sourceY`, `sourceWidth`, and `sourceHeight`.
+### P1.6 `[FIXED]` Multi-Monitor & Window Capture Source Crop Offset (`sourceX`, `sourceY`) Hardcoded to `0`
+- **Files:** `obs-telemetry-recorder/src/main.cpp`, `obs-telemetry-recorder/include/telemetry_geometry.hpp`, `obs-telemetry-recorder/include/telemetry_worker.hpp`, `obs-telemetry-recorder/src/telemetry_worker.cpp`
+- **Root Cause:** `main.cpp` only queried `obs_get_video_info` for canvas width/height, leaving `canvas.sourceX = 0` and `canvas.sourceY = 0`.
+- **Impact:** Recording a secondary monitor or cropped Window Capture source clamped normalized cursor coordinates `[0, 1]` to the primary monitor's `(0, 0)` origin rather than the captured source rectangle.
+- **Fix Applied:** Enumerated active scene sources via `obs_frontend_get_current_scene()` / `obs_scene_enum_items()` (including groups), resolved Win32 monitor bounds (`EnumDisplayMonitors` / `GetMonitorInfoW` / `EnumDisplayDevicesW` using `monitor_id` / `monitor` / resolution) and Window/Game Capture `HWND` rects (`ParseObsWindowSetting`, `EnumWindows`, `DwmGetWindowAttribute` / `GetClientRect`), applied scene-item crop & transform mapping onto the canvas, and added live tracked-window rect updates while recording.
 
 ---
 
@@ -85,13 +85,13 @@ This document tracks every defect, UX gap, and architectural limitation identifi
 - **Files:** `after-effects-importer/TraceMotionImporter.jsx` (lines 1474–1494, 2906–2913, 2967–2974, 3481–3526)
 - **Root Cause:** `Motion Feel` radio buttons and `Fine-Tune Physics` checkboxes (`Auto States`, `Velocity Sway`, `Click Bounce`, `Motion Blur`) do not persist via `savePref`/`getBoolPref`. `btnReset.onClick` forgets to save reset values for 9 preferences. `btnUpdateRig` does not inform users when structural options (Time-Remap toggles, Cursor Pack, Zoom Mode, Wallpaper) require `Generate Rig`.
 
-### P2.6 `[OPEN]` Unmapped Cursor States (`resize-nwse`, `resize-nesw`, `help`), Animated `.mp4` Wallpaper, & Vector SVG Toggle
-- **Files:** `after-effects-importer/TraceMotionImporter.jsx` (lines 232–297, 379–420, 2054–2066)
-- **Details:**
-  - `obs-telemetry-recorder` emits `"resize-nwse"`, `"resize-nesw"`, and `"help"`, and the corresponding PNG/SVG assets exist in `assets/cursors/`, but `CURSOR_MANIFEST` and `cursorStateNames` only register 10 states (falling back to `"arrow"`).
-  - `assets/wallpapers/wispysky.mp4` exists in `assets/wallpapers/manifest.json` (`isVideo: true`), but is omitted from `RECORDLY_WALLPAPERS` and would need comp-duration looping (`loopOut()` / footage interpretation `loop`) if imported as background.
-  - `getCursorAssetFile(styleKey, stateName, false)` always passes `preferSvg = false`, even on AE 2024+ where SVG import is supported (note also `CURSOR_MANIFEST.tahoe` `fileSvg` names should list `altSvg` where filenames match `altPng` like `pointer-1__14-6.svg`).
-  - Hardcoded local fallback paths (`D:/all my code/TraceMotion/...` at lines 326, 366–367, 472) can be cleaned up once asset lookup is packaged via relative paths everywhere.
+### P2.6 `[FIXED]` Unmapped Cursor States (`resize-nwse`, `resize-nesw`, `help`), Animated `.mp4` Wallpaper, & Vector SVG Toggle
+- **Files:** `after-effects-importer/TraceMotionImporter.jsx` (`CURSOR_MANIFEST`, `RECORDLY_WALLPAPERS`, `resolveAssetFile`, `buildTraceMotionRig`, `buildUI`)
+- **Fixes Applied:**
+  - Mapped all 13 cursor states (`resize-nwse`, `resize-nesw`, `help` plus the original 10) across `tahoe`, `macos`, and `windows11`, aligning filenames and hotspot anchors (`altPng`/`altSvg`) to the actual bundled assets on disk.
+  - Added `{ id: "wispysky", filename: "wispysky.mp4", isVideo: true }` to `RECORDLY_WALLPAPERS` with footage looping (`mainSource.loop`), muted audio, full-comp `outPoint`, and clean gradient fallback in the ScriptUI preview canvas.
+  - Added `isSvgImportSupported()` (`AE 24.0+`) and the **Vector SVG Cursors (AE 2024+)** preference toggle (`preferVectorSvg` with automatic `.png` fallback + `collapseTransformation = true`).
+  - Consolidated cursor/preview/wallpaper file discovery into shared relative `resolveAssetFile()` / `getAssetSearchRoots()` helpers and removed hardcoded developer workspace paths (`D:/all my code/...`).
 
 ---
 
@@ -106,6 +106,6 @@ This document tracks every defect, UX gap, and architectural limitation identifi
 - **Root Cause:** `test_es3_panel.js` only checks initial `Panel` execution without testing `layoutResponsive()` across narrow/medium/wide widths or checking control bounds and text centering. `test_build_rig.js` does not assert Time-Remap values, all 4 typing/scroll toggles ON/OFF, moving `typingX`/`typingY` camera follow, short scroll survival, or zoom smoothness invariants.
 - **Fix Direction:** Expand all three Node.js test scripts so CI validates responsive layout bounds, 4-toggle behavior, caret follow, and straight-line zoom math on every push.
 
-### P3.3 `[OPEN]` Portable Visual Studio Discovery in `obs-telemetry-recorder/build.bat` & `package_release.ps1`
-- **Files:** `obs-telemetry-recorder/build.bat` (lines 12–39), `scripts/package_release.ps1`
-- **Details:** `build.bat` checks Visual Studio 18/2022 Community/BuildTools paths and a hardcoded MSVC toolset version (`14.44.35207`) first before falling back. Using `vswhere.exe` (installed with Visual Studio) makes developer builds portable across VS 2019/2022/2026 Enterprise/Pro/Community/BuildTools installations.
+### P3.3 `[FIXED]` Portable Visual Studio Discovery in `obs-telemetry-recorder/build.bat` & `package_release.ps1`
+- **Files:** `obs-telemetry-recorder/build.bat`, `obs-telemetry-recorder/build.ps1`, `scripts/package_release.ps1`
+- **Fixes Applied:** Updated `build.bat` and `build.ps1` to dynamically discover any Visual Studio 2019/2022/2026 installation via `vswhere.exe` (falling back across standard installation roots and active `cl.exe` in `PATH`), select the newest complete MSVC toolset containing `cl.exe`, regenerate OBS `.lib` import libraries from `.def` files automatically, and updated `package_release.ps1` to run all 3 Node test scripts and rebuild `tracemotion-obs.dll` via `build.bat`.

@@ -1,10 +1,31 @@
-LIBRARY obs.dll 
-EXPORTS 
-    blog 
-    obs_get_video_info 
-    obs_output_get_settings 
-    obs_data_get_string 
-    obs_data_release 
-    obs_output_release 
-    bfree 
+LIBRARY obs.dll
+EXPORTS
+    blog
+    obs_get_video_info
+    obs_output_get_settings
+    obs_data_get_string
+    obs_data_get_int
+    obs_data_get_bool
+    obs_data_release
+    obs_output_release
+    bfree
     os_gettime_ns
+    obs_scene_from_source
+    obs_scene_enum_items
+    obs_sceneitem_group_enum_items
+    obs_sceneitem_visible
+    obs_sceneitem_is_group
+    obs_sceneitem_get_source
+    obs_sceneitem_get_crop
+    obs_sceneitem_get_pos
+    obs_sceneitem_get_scale
+    obs_sceneitem_get_alignment
+    obs_sceneitem_get_bounds_type
+    obs_sceneitem_get_bounds
+    obs_sceneitem_get_bounds_alignment
+    obs_source_get_id
+    obs_source_get_name
+    obs_source_get_width
+    obs_source_get_height
+    obs_source_get_settings
+    obs_source_release

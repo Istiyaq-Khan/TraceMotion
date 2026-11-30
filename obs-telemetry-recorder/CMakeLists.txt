@@ -11,6 +11,7 @@ add_library(tracemotion-obs MODULE
     src/main.cpp
     src/telemetry_worker.cpp
     include/telemetry_common.hpp
+    include/telemetry_geometry.hpp
     include/telemetry_worker.hpp
 )
 

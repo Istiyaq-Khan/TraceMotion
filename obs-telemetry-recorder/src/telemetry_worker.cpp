@@ -1,9 +1,10 @@
 #include "telemetry_worker.hpp"
 #include <util/platform.h>
 
-#include <UIAutomation.h>
 #include <objbase.h>
+#include <unknwn.h>
 #include <oleauto.h>
+#include <UIAutomation.h>
 #include <cmath>
 #include <cctype>
 #include <fstream>
@@ -344,13 +345,20 @@ CursorVisualType TelemetryWorker::QueryCurrentCursorType(bool allowDynamicInspec
     return lastKnownCursorType_;
 }
 
-bool TelemetryWorker::Start(const std::string& outputPath, const DisplayCanvasGeometry& canvas, uint64_t startPtsNs) {
+bool TelemetryWorker::Start(
+    const std::string& outputPath,
+    const DisplayCanvasGeometry& canvas,
+    uint64_t startPtsNs,
+    const TrackedWindowConfig& trackedWindow
+) {
     if (isRunning_.load(std::memory_order_acquire)) {
         return false;
     }
 
     videoOutputPath_ = outputPath;
     canvas_ = canvas;
+    trackedWindow_ = trackedWindow;
+    lastWindowRectQueryNs_ = 0;
     startPtsNs_ = startPtsNs;
     lastPausePtsNs_ = 0;
     accumulatedPausedNs_ = 0;
@@ -630,6 +638,34 @@ bool TelemetryWorker::QueryFocusedCaretNormalized(void* pUiaRaw, float& outX, fl
     return false;
 }
 
+void TelemetryWorker::UpdateTrackedWindowGeometry(uint64_t nowNs) {
+    if (trackedWindow_.hwnd == 0) {
+        return;
+    }
+    if (lastWindowRectQueryNs_ > 0 && nowNs > lastWindowRectQueryNs_ &&
+        (nowNs - lastWindowRectQueryNs_) < 100'000'000ULL) {
+        return;
+    }
+    lastWindowRectQueryNs_ = nowNs;
+
+    HWND targetHwnd = reinterpret_cast<HWND>(trackedWindow_.hwnd);
+    CaptureRect rect{};
+    if (TryQueryWindowCaptureRect(
+            targetHwnd,
+            trackedWindow_.clientArea,
+            trackedWindow_.sourceWidthHint,
+            trackedWindow_.sourceHeightHint,
+            rect)) {
+        canvas_ = ComputeCanvasMappingFromCaptureItem(
+            rect,
+            trackedWindow_.itemTransform,
+            trackedWindow_.canvasBaseWidth,
+            trackedWindow_.canvasBaseHeight,
+            canvas_.outputWidth,
+            canvas_.outputHeight);
+    }
+}
+
 void TelemetryWorker::SamplePositionAndState(InteractionType interaction, int32_t scrollDeltaY, int32_t scrollDeltaX, bool fromHook, bool activeTyping) {
     POINT pt{};
     if (!GetPhysicalCursorPos(&pt)) {
@@ -774,6 +810,7 @@ void TelemetryWorker::WorkerLoop() {
 
         if (!isPaused_.load(std::memory_order_acquire)) {
             const uint64_t nowNs = os_gettime_ns();
+            UpdateTrackedWindowGeometry(nowNs);
             const bool typingSignal = pendingTypingEvent_.exchange(false, std::memory_order_acq_rel);
             const uint64_t lastKeyNs = lastKeyEventNs_.load(std::memory_order_acquire);
             const bool recentTyping = typingSignal || (lastKeyNs > 0 && nowNs > lastKeyNs && (nowNs - lastKeyNs) <= 180'000'000ULL);

@@ -227,7 +227,7 @@
     }
 
     // =========================================================================
-    // Authentic Cursor Asset System & Calibrated Hotspot Geometry
+    // Authentic Cursor Asset System & Calibrated Hotspot Geometry (13 States)
     // =========================================================================
     var CURSOR_MANIFEST = {
         tahoe: {
@@ -236,16 +236,19 @@
             folder: "tahoe",
             sizeMultiplier: 1.0,
             cursors: {
-                arrow: { filePng: "pointer-1__34-24.png", fileSvg: "pointer-1__34-24.svg", altPng: "pointer-1__14-6.png", anchorX: 0.34, anchorY: 0.24, altAnchorX: 0.14, altAnchorY: 0.06 },
-                pointer: { filePng: "pointinghand-1__39-26.png", fileSvg: "pointinghand-1__39-26.svg", altPng: "pointinghand-1__40-10.png", anchorX: 0.39, anchorY: 0.26, altAnchorX: 0.40, altAnchorY: 0.10 },
-                text: { filePng: "ibeam-1__50-50.png", fileSvg: "ibeam-1__50-50.svg", altPng: "ibeam-1__50-44.png", anchorX: 0.50, anchorY: 0.50, altAnchorX: 0.50, altAnchorY: 0.44 },
+                arrow: { filePng: "pointer-1__14-6.png", fileSvg: "pointer-1__14-6.svg", altPng: "pointer-1__34-24.png", altSvg: "pointer-1__34-24.svg", anchorX: 0.14, anchorY: 0.06, altAnchorX: 0.34, altAnchorY: 0.24 },
+                pointer: { filePng: "pointinghand-1__40-10.png", fileSvg: "pointinghand-1__40-10.svg", altPng: "pointinghand-1__39-26.png", altSvg: "pointinghand-1__39-26.svg", anchorX: 0.40, anchorY: 0.10, altAnchorX: 0.39, altAnchorY: 0.26 },
+                text: { filePng: "ibeam-1__50-44.png", fileSvg: "ibeam-1__50-44.svg", altPng: "ibeam-1__50-50.png", altSvg: "ibeam-1__50-50.svg", anchorX: 0.50, anchorY: 0.44, altAnchorX: 0.50, altAnchorY: 0.50 },
                 crosshair: { filePng: "crosshair-1__50-50.png", fileSvg: "crosshair-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
-                "open-hand": { filePng: "openhand-1__50-50.png", fileSvg: "openhand-1__50-50.svg", altPng: "openhand-1__55-57.png", anchorX: 0.50, anchorY: 0.50, altAnchorX: 0.55, altAnchorY: 0.57 },
-                "closed-hand": { filePng: "closedhand-1__50-50.png", fileSvg: "closedhand-1__50-50.svg", altPng: "closedhand-1__50-46.png", anchorX: 0.50, anchorY: 0.50, altAnchorX: 0.50, altAnchorY: 0.46 },
+                "open-hand": { filePng: "openhand-1__55-57.png", fileSvg: "openhand-1__55-57.svg", altPng: "openhand-1__50-50.png", altSvg: "openhand-1__50-50.svg", anchorX: 0.55, anchorY: 0.57, altAnchorX: 0.50, altAnchorY: 0.50 },
+                "closed-hand": { filePng: "closedhand-1__50-46.png", fileSvg: "closedhand-1__50-46.svg", altPng: "closedhand-1__50-50.png", altSvg: "closedhand-1__50-50.svg", anchorX: 0.50, anchorY: 0.46, altAnchorX: 0.50, altAnchorY: 0.50 },
                 "resize-ew": { filePng: "resizeeastwest-1__50-50.png", fileSvg: "resizeeastwest-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
-                "resize-ns": { filePng: "resizenorthsouth-1__50-50.png", fileSvg: "resizenorthsouth-1__50-50.svg", altPng: "resizenorthsouth-1__50-49.png", anchorX: 0.50, anchorY: 0.50, altAnchorX: 0.50, altAnchorY: 0.49 },
+                "resize-ns": { filePng: "resizenorthsouth-1__50-49.png", fileSvg: "resizenorthsouth-1__50-49.svg", altPng: "resizenorthsouth-1__50-50.png", altSvg: "resizenorthsouth-1__50-50.svg", anchorX: 0.50, anchorY: 0.49, altAnchorX: 0.50, altAnchorY: 0.50 },
+                "resize-nwse": { filePng: "resizenorthwestsoutheast-1__51-46.png", fileSvg: "resizenorthwestsoutheast-1__51-46.svg", anchorX: 0.51, anchorY: 0.46 },
+                "resize-nesw": { filePng: "resizenortheastsouthwest-1__50-46.png", fileSvg: "resizenortheastsouthwest-1__50-46.svg", anchorX: 0.50, anchorY: 0.46 },
                 "not-allowed": { filePng: "notallowed-1__23-0.png", fileSvg: "notallowed-1__23-0.svg", anchorX: 0.23, anchorY: 0.00 },
-                wait: { filePng: "busybutclickable-1__23-0.png", fileSvg: "busybutclickable-1__23-0.svg", anchorX: 0.23, anchorY: 0.00 }
+                wait: { filePng: "busybutclickable-1__23-0.png", fileSvg: "busybutclickable-1__23-0.svg", anchorX: 0.23, anchorY: 0.00 },
+                help: { filePng: "help-1__50-50.png", fileSvg: "help-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 }
             }
         },
         macos: {
@@ -261,9 +264,12 @@
                 "open-hand": { filePng: "openhand-1__50-50.png", fileSvg: "openhand-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
                 "closed-hand": { filePng: "closedhand-1__50-50.png", fileSvg: "closedhand-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
                 "resize-ew": { filePng: "resizeeastwest-1__50-50.png", fileSvg: "resizeeastwest-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
-                "resize-ns": { filePng: "resizenorthsouth-1__50-50.png", fileSvg: "resizenorthsouth-1__50-50.svg", altPng: "resizenorthsouth-1__50-49.png", anchorX: 0.50, anchorY: 0.50, altAnchorX: 0.50, altAnchorY: 0.49 },
+                "resize-ns": { filePng: "resizenorthsouth-1__50-50.png", fileSvg: "resizenorthsouth-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+                "resize-nwse": { filePng: "resizenorthwestsoutheast-1__50-50.png", fileSvg: "resizenorthwestsoutheast-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+                "resize-nesw": { filePng: "resizenortheastsouthwest-1__50-50.png", fileSvg: "resizenortheastsouthwest-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
                 "not-allowed": { filePng: "notallowed-1__23-0.png", fileSvg: "notallowed-1__23-0.svg", anchorX: 0.23, anchorY: 0.00 },
-                wait: { filePng: "busybutclickable-1__23-0.png", fileSvg: "busybutclickable-1__23-0.svg", anchorX: 0.23, anchorY: 0.00 }
+                wait: { filePng: "busybutclickable-1__23-0.png", fileSvg: "busybutclickable-1__23-0.svg", anchorX: 0.23, anchorY: 0.00 },
+                help: { filePng: "help-1__50-50.png", fileSvg: "help-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 }
             }
         },
         windows11: {
@@ -272,7 +278,7 @@
             folder: "windows11",
             sizeMultiplier: 1.6787,
             cursors: {
-                arrow: { filePng: "arrow__50-50.png", fileSvg: "arrow__50-50.svg", altPng: "arrow__31-22.png", anchorX: 0.50, anchorY: 0.50, altAnchorX: 0.31, altAnchorY: 0.22 },
+                arrow: { filePng: "arrow__31-22.png", fileSvg: "arrow__31-22.svg", altPng: "arrow__50-50.png", altSvg: "arrow__50-50.svg", anchorX: 0.31, anchorY: 0.22, altAnchorX: 0.50, altAnchorY: 0.50 },
                 pointer: { filePng: "pointer__54-35.png", fileSvg: "pointer__54-35.svg", anchorX: 0.54, anchorY: 0.35 },
                 text: { filePng: "text__50-50.png", fileSvg: "text__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
                 crosshair: { filePng: "cross__50-50.png", fileSvg: "cross__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
@@ -280,8 +286,11 @@
                 "closed-hand": { filePng: "grabbing__50-50.png", fileSvg: "grabbing__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
                 "resize-ew": { filePng: "resize-horizontal__51-49.png", fileSvg: "resize-horizontal__51-49.svg", anchorX: 0.51, anchorY: 0.49 },
                 "resize-ns": { filePng: "resize-vertical__48-50.png", fileSvg: "resize-vertical__48-50.svg", anchorX: 0.48, anchorY: 0.50 },
+                "resize-nwse": { filePng: "resize-diagonal-backslash__50-50.png", fileSvg: "resize-diagonal-backslash__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+                "resize-nesw": { filePng: "resize-diagonal-slash__50-50.png", fileSvg: "resize-diagonal-slash__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
                 "not-allowed": { filePng: "block__50-50.png", fileSvg: "block__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
-                wait: { filePng: "wait__50-50.png", fileSvg: "wait__50-50.svg", anchorX: 0.50, anchorY: 0.50 }
+                wait: { filePng: "wait__50-50.png", fileSvg: "wait__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+                help: { filePng: "help__31-22.png", fileSvg: "help__31-22.svg", anchorX: 0.31, anchorY: 0.22 }
             }
         },
         custom: {
@@ -296,80 +305,94 @@
         }
     };
 
+    function isSvgImportSupported() {
+        try {
+            if (typeof app !== "undefined" && app && app.version) {
+                var v = parseFloat(String(app.version));
+                if (!isNaN(v) && v >= 24.0) return true;
+            }
+        } catch (eVer) {}
+        return false;
+    }
+
+    function getAssetSearchRoots() {
+        var roots = [];
+        function addRoot(p) {
+            if (!p) return;
+            for (var k = 0; k < roots.length; k++) {
+                if (roots[k] === p) return;
+            }
+            roots.push(p);
+        }
+        try {
+            if (typeof $.fileName !== "undefined" && $.fileName) {
+                var scriptF = new File($.fileName);
+                if (scriptF && scriptF.parent && scriptF.parent.exists) {
+                    addRoot(scriptF.parent.fsName + "/assets");
+                    addRoot(scriptF.parent.fsName + "/after-effects-importer/assets");
+                    if (scriptF.parent.parent && scriptF.parent.parent.exists) {
+                        addRoot(scriptF.parent.parent.fsName + "/assets");
+                    }
+                }
+            }
+        } catch (e) {}
+
+        try {
+            if (typeof Folder !== "undefined" && Folder.current && Folder.current.exists) {
+                addRoot(Folder.current.fsName + "/assets");
+                addRoot(Folder.current.fsName + "/after-effects-importer/assets");
+            }
+        } catch (eCur) {}
+
+        try {
+            if (typeof $ !== "undefined" && typeof $.getenv === "function") {
+                var envDir = $.getenv("TRACEMOTION_ASSETS_DIR");
+                if (envDir) addRoot(envDir);
+            }
+        } catch (eEnv) {}
+
+        try {
+            if (typeof Folder !== "undefined" && Folder.appPackage && Folder.appPackage.exists) {
+                addRoot(Folder.appPackage.fsName + "/Scripts/ScriptUI Panels/assets");
+            }
+        } catch (ePkg) {}
+
+        if (typeof Folder !== "undefined" && Folder.userData && Folder.userData.fsName) {
+            addRoot(Folder.userData.fsName + "/Adobe/After Effects/TraceMotion/assets");
+        }
+        return roots;
+    }
+
+    function resolveAssetFile(relFolder, candidateNames) {
+        var roots = getAssetSearchRoots();
+        var subPath = relFolder ? ("/" + relFolder + "/") : "/";
+        for (var r = 0; r < roots.length; r++) {
+            var baseDir = roots[r] + subPath;
+            for (var c = 0; c < candidateNames.length; c++) {
+                var name = candidateNames[c];
+                if (!name) continue;
+                var f = new File(baseDir + name);
+                if (f && f.exists) return f;
+            }
+        }
+        return null;
+    }
+
     function getCursorAssetFile(styleId, cursorType, preferSvg) {
         var style = CURSOR_MANIFEST[styleId] || CURSOR_MANIFEST.tahoe;
         if (!style || !style.folder) return null;
         var cData = (style.cursors && style.cursors[cursorType]) || (style.cursors && style.cursors.arrow);
         if (!cData) return null;
 
-        var searchDirs = [];
-        try {
-            if (typeof $.fileName !== "undefined" && $.fileName) {
-                var scriptF = new File($.fileName);
-                if (scriptF && scriptF.parent && scriptF.parent.exists) {
-                    searchDirs.push(scriptF.parent.fsName + "/assets/cursors/" + style.folder + "/");
-                    searchDirs.push(scriptF.parent.fsName + "/after-effects-importer/assets/cursors/" + style.folder + "/");
-                }
-            }
-        } catch (e) {}
-
-        try {
-            if (typeof Folder !== "undefined" && Folder.current && Folder.current.exists) {
-                searchDirs.push(Folder.current.fsName + "/assets/cursors/" + style.folder + "/");
-                searchDirs.push(Folder.current.fsName + "/after-effects-importer/assets/cursors/" + style.folder + "/");
-            }
-        } catch (eCur) {}
-
-        if (typeof Folder !== "undefined" && Folder.userData && Folder.userData.fsName) {
-            searchDirs.push(Folder.userData.fsName + "/Adobe/After Effects/TraceMotion/assets/cursors/" + style.folder + "/");
-        }
-        searchDirs.push("D:/all my code/TraceMotion/after-effects-importer/assets/cursors/" + style.folder + "/");
-
-        for (var d = 0; d < searchDirs.length; d++) {
-            var baseDir = searchDirs[d];
-            var primaryName = preferSvg ? cData.fileSvg : cData.filePng;
-            var altName = preferSvg ? cData.filePng : cData.fileSvg;
-            var primaryFile = new File(baseDir + primaryName);
-            if (primaryFile && primaryFile.exists) return primaryFile;
-
-            if (cData.altPng) {
-                var altPngFile = new File(baseDir + cData.altPng);
-                if (altPngFile && altPngFile.exists) return altPngFile;
-            }
-
-            var altFile = new File(baseDir + altName);
-            if (altFile && altFile.exists) return altFile;
-        }
-        return null;
+        var candidates = preferSvg
+            ? [cData.fileSvg, cData.altSvg, cData.filePng, cData.altPng]
+            : [cData.filePng, cData.altPng, cData.fileSvg, cData.altSvg];
+        return resolveAssetFile("cursors/" + style.folder, candidates);
     }
 
     function getCursorPreviewFile(styleId) {
-        var searchDirs = [];
-        try {
-            if (typeof $.fileName !== "undefined" && $.fileName) {
-                var scriptF = new File($.fileName);
-                if (scriptF && scriptF.parent && scriptF.parent.exists) {
-                    searchDirs.push(scriptF.parent.fsName + "/assets/cursors/previews/" + styleId + ".png");
-                    searchDirs.push(scriptF.parent.fsName + "/assets/cursors/previews/" + styleId + "_preview.png");
-                    searchDirs.push(scriptF.parent.fsName + "/after-effects-importer/assets/cursors/previews/" + styleId + ".png");
-                }
-            }
-        } catch (e) {}
-
-        try {
-            if (typeof Folder !== "undefined" && Folder.current && Folder.current.exists) {
-                searchDirs.push(Folder.current.fsName + "/assets/cursors/previews/" + styleId + ".png");
-                searchDirs.push(Folder.current.fsName + "/after-effects-importer/assets/cursors/previews/" + styleId + ".png");
-            }
-        } catch (eCur) {}
-
-        searchDirs.push("D:/all my code/TraceMotion/after-effects-importer/assets/cursors/previews/" + styleId + ".png");
-        searchDirs.push("D:/all my code/TraceMotion/after-effects-importer/assets/cursors/previews/" + styleId + "_preview.png");
-
-        for (var d = 0; d < searchDirs.length; d++) {
-            var f = new File(searchDirs[d]);
-            if (f.exists) return f;
-        }
+        var previewFile = resolveAssetFile("cursors/previews", [styleId + ".png", styleId + "_preview.png"]);
+        if (previewFile && previewFile.exists) return previewFile;
         return getCursorAssetFile(styleId, "arrow", false);
     }
 
@@ -416,7 +439,8 @@
         { id: "wallpaper11", filename: "wallpaper11.jpg", label: "Wallpaper 11", start: [0.780, 0.440, 0.260], end: [0.240, 0.140, 0.280] },
         { id: "wallpaper12", filename: "wallpaper12.jpg", label: "Wallpaper 12", start: [0.160, 0.340, 0.620], end: [0.060, 0.120, 0.240] },
         { id: "wallpaper13", filename: "wallpaper13.jpg", label: "Wallpaper 13", start: [0.360, 0.280, 0.680], end: [0.120, 0.100, 0.260] },
-        { id: "wallpaper15", filename: "wallpaper15.jpg", label: "Wallpaper 15", start: [0.240, 0.480, 0.820], end: [0.120, 0.180, 0.380] }
+        { id: "wallpaper15", filename: "wallpaper15.jpg", label: "Wallpaper 15", start: [0.240, 0.480, 0.820], end: [0.120, 0.180, 0.380] },
+        { id: "wispysky", filename: "wispysky.mp4", label: "Wispy Sky (Motion)", start: [0.360, 0.560, 0.860], end: [0.680, 0.820, 0.960], isVideo: true }
     ];
 
     var BACKGROUND_PRESETS = {
@@ -448,34 +472,7 @@
 
     function getWallpaperAssetFile(filename) {
         if (!filename || filename === "none" || filename === "dark-studio" || BACKGROUND_PRESETS[filename]) return null;
-        var searchDirs = [];
-        try {
-            if (typeof $.fileName !== "undefined" && $.fileName) {
-                var scriptF = new File($.fileName);
-                if (scriptF && scriptF.parent && scriptF.parent.exists) {
-                    searchDirs.push(scriptF.parent.fsName + "/assets/wallpapers/" + filename);
-                    searchDirs.push(scriptF.parent.fsName + "/after-effects-importer/assets/wallpapers/" + filename);
-                }
-            }
-        } catch (e) {}
-
-        try {
-            if (typeof Folder !== "undefined" && Folder.current && Folder.current.exists) {
-                searchDirs.push(Folder.current.fsName + "/assets/wallpapers/" + filename);
-                searchDirs.push(Folder.current.fsName + "/after-effects-importer/assets/wallpapers/" + filename);
-            }
-        } catch (eCur) {}
-
-        if (typeof Folder !== "undefined" && Folder.userData && Folder.userData.fsName) {
-            searchDirs.push(Folder.userData.fsName + "/Adobe/After Effects/TraceMotion/assets/wallpapers/" + filename);
-        }
-        searchDirs.push("D:/all my code/TraceMotion/after-effects-importer/assets/wallpapers/" + filename);
-
-        for (var d = 0; d < searchDirs.length; d++) {
-            var f = new File(searchDirs[d]);
-            if (f.exists) return f;
-        }
-        return null;
+        return resolveAssetFile("wallpapers", [filename]);
     }
 
     // =========================================================================
@@ -1762,27 +1759,37 @@
             var wpKey = options.wallpaper || options.backgroundPreset || "tahoe-light.jpg";
 
             if (wpKey !== "none") {
-                var wpFile = getWallpaperAssetFile(wpKey.indexOf(".") > 0 ? wpKey : (wpKey + ".jpg"));
-                if (!wpFile || !wpFile.exists) {
-                    for (var w = 0; w < RECORDLY_WALLPAPERS.length; w++) {
-                        if (RECORDLY_WALLPAPERS[w].id === wpKey || RECORDLY_WALLPAPERS[w].filename === wpKey) {
-                            wpFile = getWallpaperAssetFile(RECORDLY_WALLPAPERS[w].filename);
-                            break;
-                        }
-                    }
+                var wpMeta = getWallpaperMeta(wpKey);
+                var wpFile = getWallpaperAssetFile(wpMeta && wpMeta.filename ? wpMeta.filename : (wpKey.indexOf(".") > 0 ? wpKey : (wpKey + ".jpg")));
+                if ((!wpFile || !wpFile.exists) && wpKey.indexOf(".") < 0) {
+                    wpFile = getWallpaperAssetFile(wpKey + ".mp4") || getWallpaperAssetFile(wpKey + ".jpg");
                 }
                 if (wpFile && wpFile.exists) {
                     try {
+                        var isVideoWp = (wpMeta && wpMeta.isVideo) || /\.(mp4|mov|webm|mkv)$/i.test(wpFile.name);
                         var wpFootage = proj.importFile(new ImportOptions(wpFile));
+                        if (isVideoWp) {
+                            try {
+                                if (wpFootage.mainSource && typeof wpFootage.mainSource.loop !== "undefined") {
+                                    var clipDur = (wpFootage.duration && wpFootage.duration > 0.2) ? wpFootage.duration : 5.0;
+                                    wpFootage.mainSource.loop = Math.max(1, Math.ceil(plannedCompDuration / clipDur) + 1);
+                                }
+                            } catch (eWpLoop) {}
+                        }
                         bgLayer = comp.layers.add(wpFootage);
                         bgLayer.name = "TraceMotion_Background [" + wpFootage.name + "]";
-                        var coverScale = Math.max((compW / wpFootage.width) * 100.0, (compH / wpFootage.height) * 100.0);
-                        bgLayer.transform.scale.setValue([coverScale, coverScale]);
+                        bgLayer.outPoint = plannedCompDuration;
+                        if (isVideoWp) {
+                            try { bgLayer.audioEnabled = false; } catch (eWpAud) {}
+                        }
+                        if (wpFootage.width > 0 && wpFootage.height > 0) {
+                            var coverScale = Math.max((compW / wpFootage.width) * 100.0, (compH / wpFootage.height) * 100.0);
+                            bgLayer.transform.scale.setValue([coverScale, coverScale]);
+                        }
                         bgLayer.transform.position.setValue([compW / 2, compH / 2]);
                     } catch (eWp) {}
                 }
                 if (!bgLayer) {
-                    var wpMeta = getWallpaperMeta(wpKey);
                     var bgData = BACKGROUND_PRESETS[wpKey] || {
                         start: wpMeta.start,
                         end: wpMeta.end,
@@ -2248,41 +2255,64 @@
                     "valueAtTime(Math.max(0, time - off));";
             }
 
-            // 13. Multi-State Cursor Stack
+            // 13. Multi-State Cursor Stack (13 States + Optional Vector SVG on AE 2024+)
             currentStep = "Building multi-state cursor stack";
             var styleKey = options.cursorStyle || "tahoe";
             var styleDef = CURSOR_MANIFEST[styleKey] || CURSOR_MANIFEST.tahoe;
             var userCursorScale = (options.cursorScale || 100) / 100.0;
             var baseCursorHeight = 32.0 * userCursorScale;
+            var preferSvg = (options.preferVectorSvg !== undefined) ? (options.preferVectorSvg === true) : isSvgImportSupported();
 
             var cursorStateLayers = {};
             var cursorStateNames = [
                 "arrow", "pointer", "text", "crosshair",
                 "open-hand", "closed-hand", "resize-ew", "resize-ns",
-                "not-allowed", "wait"
+                "resize-nwse", "resize-nesw", "not-allowed", "wait", "help"
             ];
 
             for (var st = 0; st < cursorStateNames.length; st++) {
                 var stateName = cursorStateNames[st];
-                var assetFile = getCursorAssetFile(styleKey, stateName, false);
-                if (!assetFile || !assetFile.exists) assetFile = getCursorAssetFile(styleKey, "arrow", false);
+                if (styleDef.cursors && !styleDef.cursors[stateName] && cursorStateLayers.arrow) {
+                    continue;
+                }
+                var assetFile = getCursorAssetFile(styleKey, stateName, preferSvg);
+                if (!assetFile || !assetFile.exists) assetFile = getCursorAssetFile(styleKey, "arrow", preferSvg);
                 if (!assetFile || !assetFile.exists) continue;
 
-                var cursorItem = proj.importFile(new ImportOptions(assetFile));
+                var cursorItem = null;
+                try {
+                    cursorItem = proj.importFile(new ImportOptions(assetFile));
+                } catch (eCurImp) {
+                    if (preferSvg) {
+                        var fallbackPng = getCursorAssetFile(styleKey, stateName, false) || getCursorAssetFile(styleKey, "arrow", false);
+                        if (fallbackPng && fallbackPng.exists) {
+                            assetFile = fallbackPng;
+                            try { cursorItem = proj.importFile(new ImportOptions(assetFile)); } catch (ePngImp) { cursorItem = null; }
+                        }
+                    }
+                }
+                if (!cursorItem) continue;
+
                 var cLayer = comp.layers.add(cursorItem);
                 cLayer.name = "Cursor_" + stateName;
                 cLayer.parent = cursorMaster;
                 cLayer.motionBlur = options.enableMotionBlur !== false;
+                if (assetFile.name && assetFile.name.toLowerCase().indexOf(".svg") > 0) {
+                    try { cLayer.collapseTransformation = true; } catch (eCol) {}
+                }
 
                 var anchorMeta = (styleDef.cursors && styleDef.cursors[stateName]) || { anchorX: 0.34, anchorY: 0.24 };
-                var useAltAnchor = (anchorMeta.altPng && assetFile.name === anchorMeta.altPng && anchorMeta.altAnchorX !== undefined);
+                var useAltAnchor = (
+                    (anchorMeta.altPng && assetFile.name === anchorMeta.altPng) ||
+                    (anchorMeta.altSvg && assetFile.name === anchorMeta.altSvg)
+                ) && anchorMeta.altAnchorX !== undefined;
                 var ax = useAltAnchor ? anchorMeta.altAnchorX : anchorMeta.anchorX;
                 var ay = useAltAnchor ? anchorMeta.altAnchorY : anchorMeta.anchorY;
                 cLayer.transform.anchorPoint.setValue([cursorItem.width * ax, cursorItem.height * ay]);
                 cLayer.transform.position.setValue([0, 0]);
 
                 var targetH = (stateName === "text" || stateName.indexOf("resize") >= 0) ? (baseCursorHeight * 1.15) : baseCursorHeight;
-                var sPercent = (targetH / cursorItem.height) * 100.0;
+                var sPercent = (targetH / Math.max(1, cursorItem.height)) * 100.0;
                 cLayer.transform.scale.setValue([sPercent, sPercent]);
 
                 cursorStateLayers[stateName] = cLayer;
@@ -2599,6 +2629,7 @@
         var optVelocitySway = getBoolPref("enableVelocitySway", true);
         var optClickBounce = getBoolPref("enableClickBounce", true);
         var optMotionBlur = getBoolPref("enableMotionBlur", true);
+        var optVectorCursor = getBoolPref("enableVectorCursors", isSvgImportSupported());
 
         var selectedVideoFile = null;
         var selectedJsonFile = null;
@@ -2630,8 +2661,11 @@
             } else if (bgImageCache[currentBgKey] !== undefined) {
                 previewBgImg = bgImageCache[currentBgKey];
             } else {
-                var wF = getWallpaperAssetFile(currentBgKey.indexOf(".") > 0 ? currentBgKey : (currentBgKey + ".jpg"));
-                if (wF && wF.exists) {
+                var bgMeta = getWallpaperMeta(currentBgKey);
+                var wpLookupName = (bgMeta && bgMeta.filename) ? bgMeta.filename : (currentBgKey.indexOf(".") > 0 ? currentBgKey : (currentBgKey + ".jpg"));
+                var wF = getWallpaperAssetFile(wpLookupName);
+                var isVideoFile = (bgMeta && bgMeta.isVideo) || (wF && /\.(mp4|mov|webm|mkv)$/i.test(wF.name));
+                if (wF && wF.exists && !isVideoFile) {
                     try {
                         previewBgImg = ScriptUI.newImage(wF);
                         bgImageCache[currentBgKey] = previewBgImg;
@@ -3261,7 +3295,7 @@
         tabCursor.margins = [0, 2, 0, 8];
         tabCursor.visible = false;
 
-        var cStyleLbl = tabCursor.add("statictext", undefined, "Cursor Pack (10 Multi-States)");
+        var cStyleLbl = tabCursor.add("statictext", undefined, "Cursor Pack (13 Multi-States)");
         try { cStyleLbl.graphics.font = ScriptUI.newFont("Verdana", "Bold", 10); } catch (e) {}
 
         var cursorItems = ["macOS Tahoe (Default)", "macOS Classic (Retina)", "Windows 11 (Fluent)", "Figma Minimal (Sharp)"];
@@ -3296,6 +3330,14 @@
             cSizeValTxt.text = currentCursorSize + "%";
             savePref("selectedCursorSize", currentCursorSize.toString());
             redrawPreview();
+        };
+
+        var chkVectorSvg = tabCursor.add("checkbox", undefined, "Vector SVG Cursors (AE 2024+)");
+        chkVectorSvg.value = optVectorCursor;
+        chkVectorSvg.helpTip = "Prefer scalable vector .svg cursor assets on After Effects 2024+ with automatic .png fallback on older versions";
+        chkVectorSvg.onClick = function () {
+            optVectorCursor = chkVectorSvg.value;
+            savePref("enableVectorCursors", optVectorCursor);
         };
 
         var ripHeaderRow = tabCursor.add("group");
@@ -3595,6 +3637,7 @@
                 setCtrlBoxWidth(cSizeLbl, csLblW, 18);
                 setCtrlBoxWidth(cSizeValTxt, 40, 18);
                 setCtrlBoxWidth(cSizeSlider, Math.max(40, safeW - csLblW - 40 - 12), 18);
+                setCtrlBoxWidth(chkVectorSvg, safeW, 18);
 
                 setCtrlBoxWidth(ripHeaderRow, safeW, 18);
                 var ripValW = 66;
@@ -3678,7 +3721,7 @@
                 var leftW = Math.floor((vpW - gap) * 0.50);
                 var rightW = Math.max(120, vpW - gap - leftW);
                 var hSetup = measureSectionHeight(tabSetup, leftW, accExpanded ? 490 : 350);
-                var hCursor = measureSectionHeight(tabCursor, rightW, 195);
+                var hCursor = measureSectionHeight(tabCursor, rightW, 218);
                 var hFrame = measureSectionHeight(tabFrame, rightW, 240);
 
                 applySectionLayout(tabSetup, 0, -scrollY, leftW, hSetup);
@@ -3686,7 +3729,7 @@
                 applySectionLayout(tabFrame, leftW + gap, hCursor + 8 - scrollY, rightW, hFrame);
             } else {
                 var hS = measureSectionHeight(tabSetup, vpW, accExpanded ? 490 : 350);
-                var hC = measureSectionHeight(tabCursor, vpW, 195);
+                var hC = measureSectionHeight(tabCursor, vpW, 218);
                 var hF = measureSectionHeight(tabFrame, vpW, 240);
 
                 applySectionLayout(tabSetup, 0, -scrollY, vpW, hS);
@@ -3770,12 +3813,12 @@
                     var lW = Math.floor((testVpW - gW) * 0.50);
                     var rW = Math.max(120, testVpW - gW - lW);
                     var hS0 = measureSectionHeight(tabSetup, lW, accExpanded ? 490 : 350);
-                    var hC0 = measureSectionHeight(tabCursor, rW, 195);
+                    var hC0 = measureSectionHeight(tabCursor, rW, 218);
                     var hF0 = measureSectionHeight(tabFrame, rW, 240);
                     contentH = Math.max(hS0, hC0 + hF0 + 8);
                 } else {
                     var activeGrp = (activeTab === "cursor") ? tabCursor : ((activeTab === "frame") ? tabFrame : tabSetup);
-                    var fbH = (activeTab === "cursor") ? 195 : ((activeTab === "frame") ? 240 : (accExpanded ? 490 : 350));
+                    var fbH = (activeTab === "cursor") ? 218 : ((activeTab === "frame") ? 240 : (accExpanded ? 490 : 350));
                     contentH = measureSectionHeight(activeGrp, testVpW, fbH);
                 }
 
@@ -3839,6 +3882,7 @@
                 syncOffsetMs: currentSyncOffsetMs,
                 cursorStyle: currentCursorKey,
                 cursorScale: currentCursorSize,
+                preferVectorSvg: optVectorCursor,
                 clickEffect: currentRippleColor,
                 wallpaper: currentBgKey,
                 cornerRadius: currentCornerRadius,
@@ -3926,6 +3970,9 @@
             currentCursorSize = 100;
             cSizeSlider.value = 100; cSizeValTxt.text = "100%";
             savePref("selectedCursorSize", "100");
+            optVectorCursor = isSvgImportSupported();
+            chkVectorSvg.value = optVectorCursor;
+            savePref("enableVectorCursors", optVectorCursor);
             setRippleColor("#2563EB");
 
             setBackdropKey("tahoe-light.jpg", false);
@@ -3970,6 +4017,7 @@
             zDepthSlider: zDepthSlider,
             cursorDropdown: cursorDropdown,
             cSizeSlider: cSizeSlider,
+            chkVectorSvg: chkVectorSvg,
             tileRow1: tileRow1,
             tileRow2: tileRow2,
             bgDropdown: bgDropdown,
@@ -3996,6 +4044,11 @@
     TM.detectTelemetryInteractions = detectTelemetryInteractions;
     TM.buildRecordlyZoomClusters = buildRecordlyZoomClusters;
     TM.computeCenteredTextPosition = computeCenteredTextPosition;
+    TM.getCursorAssetFile = getCursorAssetFile;
+    TM.getWallpaperAssetFile = getWallpaperAssetFile;
+    TM.isSvgImportSupported = isSvgImportSupported;
+    TM.CURSOR_MANIFEST = CURSOR_MANIFEST;
+    TM.RECORDLY_WALLPAPERS = RECORDLY_WALLPAPERS;
 
     try {
         if (typeof $.global !== "undefined") {

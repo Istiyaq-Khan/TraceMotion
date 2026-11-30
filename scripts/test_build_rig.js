@@ -151,7 +151,9 @@ const legacyTelemetrySamples = [
     { timeMs: 4000, cx: 0.70, cy: 0.70, interactionType: "move", cursorType: "arrow" }
 ];
 
+const aeDir = path.resolve(__dirname, '../after-effects-importer');
 let lastComp = null;
+let rejectSvgImport = false;
 
 const mockContext = {
     Array: Array,
@@ -163,27 +165,36 @@ const mockContext = {
     Date: Date,
     JSON: JSON,
     File: function (name) {
-        const fileExists = fs.existsSync(name);
+        const cleanName = String(name || '');
+        const realExists = fs.existsSync(cleanName) && fs.statSync(cleanName).isFile();
+        const isAssetLookup = cleanName.indexOf('assets') >= 0;
         return {
-            name: path.basename(name),
-            fsName: name,
-            exists: true,
+            name: path.basename(cleanName),
+            fsName: cleanName,
+            exists: isAssetLookup ? realExists : true,
             open: function () {},
             read: function () {
-                if (fileExists) return fs.readFileSync(name, 'utf8');
+                if (realExists) return fs.readFileSync(cleanName, 'utf8');
                 return richTelemetryJson;
             },
             close: function () {}
         };
     },
-    Folder: function (name) {
+    Folder: Object.assign(function (name) {
+        const cleanDir = String(name || '');
         return {
-            name: path.basename(name),
-            fsName: name,
-            exists: fs.existsSync(name),
+            name: path.basename(cleanDir),
+            fsName: cleanDir,
+            exists: fs.existsSync(cleanDir) && fs.statSync(cleanDir).isDirectory(),
             getFiles: function () { return []; }
         };
-    },
+    }, {
+        current: {
+            name: path.basename(aeDir),
+            fsName: aeDir,
+            exists: fs.existsSync(aeDir)
+        }
+    }),
     KeyframeEase: function (s, i) { this.speed = s; this.influence = i; },
     KeyframeInterpolationType: { LINEAR: 1, BEZIER: 2, HOLD: 3 },
     TrackMatteType: { ALPHA: 1 },
@@ -197,9 +208,22 @@ const mockContext = {
         };
     },
     app: {
+        version: "17.0x96",
         project: {
             items: { addComp: (name, w, h, pa, dur) => { lastComp = new MockComp(name, w, h, dur); return lastComp; } },
-            importFile: () => ({ name: "Video", width: 1920, height: 1080, duration: 20.0, frameRate: 60 })
+            importFile: (opts) => {
+                const fname = opts && opts.file ? opts.file.name : "Video";
+                if (rejectSvgImport && fname.toLowerCase().endsWith('.svg')) {
+                    throw new Error("SVG unsupported on AE 2020");
+                }
+                if (fname === "wispysky.mp4") {
+                    return { name: fname, width: 1920, height: 1080, duration: 5.0, frameRate: 30, mainSource: { loop: 1 } };
+                }
+                if (fname.toLowerCase().endsWith('.png') || fname.toLowerCase().endsWith('.svg')) {
+                    return { name: fname, width: 512, height: 512, duration: 0, frameRate: 60 };
+                }
+                return { name: fname, width: 1920, height: 1080, duration: 20.0, frameRate: 60 };
+            }
         },
         beginUndoGroup: () => {},
         endUndoGroup: () => {}
@@ -295,4 +319,23 @@ assert(contZ.keys.length === 4 && contZ.keys[0].v === 100 && contZ.keys[1].v ===
 const legacyAnalysis = TM.detectTelemetryInteractions(legacyTelemetrySamples, 5.0, { enableTypingSpeedup: true, enableScrollSpeedup: true });
 assert(legacyAnalysis.typingIntervals.length === 1, "Heuristic typing must catch delayed pointer->text transition within 600ms");
 
-console.log("buildTraceMotionRig & 4-toggle regression suite passed flawlessly!");
+// 6. All 13 Cursor States + Vector SVG toggle (AE 2024+) + SVG->PNG fallback (AE 2020) + wispysky.mp4 Motion Wallpaper looping
+mockContext.app.version = "24.2x120";
+rejectSvgImport = false;
+TM.buildRig(videoF, jsonF, makeBaseOpts({ preferVectorSvg: true, wallpaper: "wispysky.mp4" }));
+for (const state of ["resize-nwse", "resize-nesw", "help", "arrow", "pointer", "text"]) {
+    const curL = lastComp.layer("Cursor_" + state);
+    assert(curL, `13-state cursor layer Cursor_${state} must exist`);
+    assert(curL.collapseTransformation === true, `Vector SVG Cursor_${state} should enable collapseTransformation`);
+}
+const wpBgLayer = lastComp.layer("TraceMotion_Background [wispysky.mp4]");
+assert(wpBgLayer, "wispysky.mp4 animated wallpaper layer must be created");
+assert(wpBgLayer.outPoint === lastComp.duration, "Motion wallpaper outPoint must span comp duration");
+assert(wpBgLayer.audioEnabled === false, "Motion wallpaper audio must be muted");
+
+mockContext.app.version = "17.0x96";
+rejectSvgImport = true;
+TM.buildRig(videoF, jsonF, makeBaseOpts({ preferVectorSvg: true }));
+assert(lastComp.layer("Cursor_help"), "SVG import failure must fall back cleanly to PNG cursor assets");
+
+console.log("buildTraceMotionRig, 13-state SVG/PNG, wispysky.mp4 & 4-toggle regression suite passed flawlessly!");

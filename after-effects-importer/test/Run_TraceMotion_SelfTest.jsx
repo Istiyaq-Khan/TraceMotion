@@ -30,10 +30,13 @@
         }
         var mainScriptFile = new File(scriptPath);
         if (!mainScriptFile.exists) {
-            mainScriptFile = new File("D:/all my code/TraceMotion/after-effects-importer/TraceMotionImporter.jsx");
+            mainScriptFile = new File(Folder.current.fsName + "/TraceMotionImporter.jsx");
         }
         if (!mainScriptFile.exists) {
-            mainScriptFile = new File("D:/apps/Adobe After Effects 2020/Support Files/Scripts/ScriptUI Panels/TraceMotionImporter.jsx");
+            mainScriptFile = new File(Folder.current.fsName + "/after-effects-importer/TraceMotionImporter.jsx");
+        }
+        if (!mainScriptFile.exists && Folder.appPackage) {
+            mainScriptFile = new File(Folder.appPackage.fsName + "/Scripts/ScriptUI Panels/TraceMotionImporter.jsx");
         }
 
         if (mainScriptFile.exists) {

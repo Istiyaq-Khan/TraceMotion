@@ -1,10 +1,15 @@
 #include "telemetry_worker.hpp"
+#include "telemetry_geometry.hpp"
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <util/platform.h>
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <string>
+#include <vector>
 #include <iostream>
 
 OBS_DECLARE_MODULE()
@@ -23,6 +28,405 @@ MODULE_EXPORT const char* obs_module_description(void) {
 } // extern "C"
 
 namespace {
+
+std::string WideToUtf8(const wchar_t* wstr) {
+    if (!wstr || !*wstr) return "";
+    const int needed = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, nullptr, 0, nullptr, nullptr);
+    if (needed <= 1) return "";
+    std::string out(static_cast<size_t>(needed - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wstr, -1, out.data(), needed, nullptr, nullptr);
+    return out;
+}
+
+class ScopedPerMonitorDpiAwareness {
+public:
+    ScopedPerMonitorDpiAwareness() {
+        typedef DPI_AWARENESS_CONTEXT (WINAPI *PFN_SetThreadDpiAwarenessContext)(DPI_AWARENESS_CONTEXT);
+        auto pfn = reinterpret_cast<PFN_SetThreadDpiAwarenessContext>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext"));
+        if (pfn) {
+            pfnSet_ = pfn;
+            prevCtx_ = pfn(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+    }
+    ~ScopedPerMonitorDpiAwareness() {
+        if (pfnSet_ && prevCtx_) {
+            reinterpret_cast<DPI_AWARENESS_CONTEXT (WINAPI *)(DPI_AWARENESS_CONTEXT)>(pfnSet_)(prevCtx_);
+        }
+    }
+private:
+    void* pfnSet_{nullptr};
+    DPI_AWARENESS_CONTEXT prevCtx_{nullptr};
+};
+
+struct MonitorEntry {
+    tracemotion::CaptureRect rect{};
+    std::string deviceName;
+    std::string interfaceId;
+    bool isPrimary{false};
+};
+
+BOOL CALLBACK CollectMonitorProc(HMONITOR hMon, HDC /*hdc*/, LPRECT /*lprc*/, LPARAM lParam) {
+    auto* list = reinterpret_cast<std::vector<MonitorEntry>*>(lParam);
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(hMon, &mi)) {
+        MonitorEntry entry{};
+        entry.rect.x = static_cast<int32_t>(mi.rcMonitor.left);
+        entry.rect.y = static_cast<int32_t>(mi.rcMonitor.top);
+        entry.rect.width = static_cast<uint32_t>(std::max<LONG>(0, mi.rcMonitor.right - mi.rcMonitor.left));
+        entry.rect.height = static_cast<uint32_t>(std::max<LONG>(0, mi.rcMonitor.bottom - mi.rcMonitor.top));
+        entry.deviceName = WideToUtf8(mi.szDevice);
+        entry.isPrimary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+
+        DISPLAY_DEVICEW dd{};
+        dd.cb = sizeof(dd);
+        if (EnumDisplayDevicesW(mi.szDevice, 0, &dd, EDD_GET_DEVICE_INTERFACE_NAME) && dd.DeviceID[0] != L'\0') {
+            entry.interfaceId = WideToUtf8(dd.DeviceID);
+        } else {
+            DISPLAY_DEVICEW ddAlt{};
+            ddAlt.cb = sizeof(ddAlt);
+            if (EnumDisplayDevicesW(mi.szDevice, 0, &ddAlt, 0)) {
+                entry.interfaceId = WideToUtf8(ddAlt.DeviceID);
+            }
+        }
+        list->push_back(std::move(entry));
+    }
+    return TRUE;
+}
+
+std::string BasenameOfPath(const std::string& path) {
+    const size_t pos = path.find_last_of("\\/");
+    return (pos == std::string::npos) ? path : path.substr(pos + 1);
+}
+
+struct WindowSearchState {
+    tracemotion::ObsWindowTargetParts target;
+    uint32_t hintW{0};
+    uint32_t hintH{0};
+    bool clientArea{false};
+    int bestScore{0};
+    HWND bestHwnd{nullptr};
+    tracemotion::CaptureRect bestRect{};
+};
+
+BOOL CALLBACK FindObsTargetWindowProc(HWND hwnd, LPARAM lParam) {
+    auto* st = reinterpret_cast<WindowSearchState*>(lParam);
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+        return TRUE;
+    }
+
+    wchar_t classBuf[256] = {};
+    wchar_t titleBuf[512] = {};
+    GetClassNameW(hwnd, classBuf, 256);
+    GetWindowTextW(hwnd, titleBuf, 512);
+    const std::string winClass = WideToUtf8(classBuf);
+    const std::string winTitle = WideToUtf8(titleBuf);
+
+    std::string exeName;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != 0) {
+        HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (hProc) {
+            wchar_t pathBuf[MAX_PATH] = {};
+            DWORD pathLen = MAX_PATH;
+            if (QueryFullProcessImageNameW(hProc, 0, pathBuf, &pathLen) && pathLen > 0) {
+                exeName = BasenameOfPath(WideToUtf8(pathBuf));
+            }
+            CloseHandle(hProc);
+        }
+    }
+
+    int score = 0;
+    const bool classExact = !st->target.windowClass.empty() && winClass == st->target.windowClass;
+    const bool exeExact = !st->target.exeName.empty() &&
+        exeName.size() == st->target.exeName.size() &&
+        tracemotion::CaseInsensitiveContains(exeName, st->target.exeName);
+    const bool titleExact = !st->target.title.empty() && winTitle == st->target.title;
+    const bool titleSub = !st->target.title.empty() && tracemotion::CaseInsensitiveContains(winTitle, st->target.title);
+
+    if (classExact) score += 100;
+    else if (!st->target.windowClass.empty()) return TRUE;
+
+    if (exeExact) score += 80;
+    else if (!st->target.exeName.empty() && !classExact) return TRUE;
+
+    if (titleExact) score += 60;
+    else if (titleSub) score += 25;
+
+    if (score == 0) {
+        return TRUE;
+    }
+
+    tracemotion::CaptureRect capRect{};
+    if (!tracemotion::TryQueryWindowCaptureRect(hwnd, st->clientArea, st->hintW, st->hintH, capRect)) {
+        return TRUE;
+    }
+
+    if (st->hintW > 0 && st->hintH > 0) {
+        const int dw = std::abs(static_cast<int>(capRect.width) - static_cast<int>(st->hintW));
+        const int dh = std::abs(static_cast<int>(capRect.height) - static_cast<int>(st->hintH));
+        if (dw <= 4 && dh <= 4) {
+            score += 40;
+        }
+    }
+
+    if (score > st->bestScore) {
+        st->bestScore = score;
+        st->bestHwnd = hwnd;
+        st->bestRect = capRect;
+    }
+    return TRUE;
+}
+
+bool IsCaptureSourceId(const std::string& id) {
+    return id == "monitor_capture" ||
+           id == "screen_capture" ||
+           id == "window_capture" ||
+           id == "game_capture";
+}
+
+struct CaptureCandidateSearch {
+    uint32_t baseWidth{1920};
+    uint32_t baseHeight{1080};
+    uint32_t outputWidth{1920};
+    uint32_t outputHeight{1080};
+    std::vector<MonitorEntry> monitors;
+    bool found{false};
+    float bestArea{-1.0f};
+    std::string bestSourceId;
+    tracemotion::CaptureRect bestDesktopRect{};
+    tracemotion::DisplayCanvasGeometry bestCanvas{};
+    tracemotion::TrackedWindowConfig bestTrackedWindow{};
+};
+
+void EvaluateSceneItem(obs_sceneitem_t* item, CaptureCandidateSearch& search, float parentOffsetX = 0.0f, float parentOffsetY = 0.0f, float parentScaleX = 1.0f, float parentScaleY = 1.0f) {
+    if (!item || !obs_sceneitem_visible(item)) {
+        return;
+    }
+
+    obs_source_t* src = obs_sceneitem_get_source(item);
+    if (!src) {
+        return;
+    }
+
+    struct vec2 pos{};
+    struct vec2 scale{};
+    struct vec2 bounds{};
+    struct obs_sceneitem_crop crop{};
+    obs_sceneitem_get_pos(item, &pos);
+    obs_sceneitem_get_scale(item, &scale);
+    obs_sceneitem_get_bounds(item, &bounds);
+    obs_sceneitem_get_crop(item, &crop);
+
+    tracemotion::SceneItemTransform xf{};
+    xf.posX = parentOffsetX + pos.x * parentScaleX;
+    xf.posY = parentOffsetY + pos.y * parentScaleY;
+    xf.scaleX = scale.x * parentScaleX;
+    xf.scaleY = scale.y * parentScaleY;
+    xf.alignment = obs_sceneitem_get_alignment(item);
+    xf.boundsType = static_cast<int>(obs_sceneitem_get_bounds_type(item));
+    xf.boundsX = bounds.x * parentScaleX;
+    xf.boundsY = bounds.y * parentScaleY;
+    xf.boundsAlignment = obs_sceneitem_get_bounds_alignment(item);
+    xf.cropLeft = crop.left;
+    xf.cropTop = crop.top;
+    xf.cropRight = crop.right;
+    xf.cropBottom = crop.bottom;
+
+    if (obs_sceneitem_is_group(item)) {
+        struct GroupCtx {
+            CaptureCandidateSearch* search;
+            float ox;
+            float oy;
+            float sx;
+            float sy;
+        } gctx{&search, xf.posX, xf.posY, xf.scaleX, xf.scaleY};
+
+        obs_sceneitem_group_enum_items(
+            item,
+            [](obs_scene_t*, obs_sceneitem_t* child, void* param) -> bool {
+                auto* ctx = static_cast<GroupCtx*>(param);
+                EvaluateSceneItem(child, *ctx->search, ctx->ox, ctx->oy, ctx->sx, ctx->sy);
+                return true;
+            },
+            &gctx);
+        return;
+    }
+
+    const char* rawId = obs_source_get_id(src);
+    const std::string srcId = rawId ? rawId : "";
+    if (!IsCaptureSourceId(srcId)) {
+        return;
+    }
+
+    const uint32_t srcW = obs_source_get_width(src);
+    const uint32_t srcH = obs_source_get_height(src);
+    obs_data_t* settings = obs_source_get_settings(src);
+
+    tracemotion::CaptureRect desktopRect{};
+    bool matchedRect = false;
+    tracemotion::TrackedWindowConfig trackedWin{};
+
+    if (srcId == "monitor_capture" || srcId == "screen_capture") {
+        const char* monIdCStr = settings ? obs_data_get_string(settings, "monitor_id") : nullptr;
+        const std::string monId = monIdCStr ? monIdCStr : "";
+        const int64_t monIdx = settings ? obs_data_get_int(settings, "monitor") : 0;
+
+        const MonitorEntry* matchedMon = nullptr;
+        if (!monId.empty()) {
+            for (const auto& m : search.monitors) {
+                if ((!m.interfaceId.empty() && tracemotion::CaseInsensitiveContains(m.interfaceId, monId)) ||
+                    (!m.deviceName.empty() && tracemotion::CaseInsensitiveContains(monId, m.deviceName)) ||
+                    (!m.interfaceId.empty() && tracemotion::CaseInsensitiveContains(monId, m.interfaceId))) {
+                    matchedMon = &m;
+                    break;
+                }
+            }
+        }
+        if (!matchedMon && monIdx >= 0 && static_cast<size_t>(monIdx) < search.monitors.size()) {
+            // Confirm index monitor matches size if source size known
+            const auto& cand = search.monitors[static_cast<size_t>(monIdx)];
+            if (srcW == 0 || (cand.rect.width == srcW && cand.rect.height == srcH)) {
+                matchedMon = &cand;
+            }
+        }
+        if (!matchedMon && srcW > 0 && srcH > 0) {
+            for (const auto& m : search.monitors) {
+                if (m.rect.width == srcW && m.rect.height == srcH) {
+                    matchedMon = &m;
+                    break;
+                }
+            }
+        }
+        if (!matchedMon && !search.monitors.empty()) {
+            for (const auto& m : search.monitors) {
+                if (m.isPrimary) { matchedMon = &m; break; }
+            }
+            if (!matchedMon) matchedMon = &search.monitors.front();
+        }
+
+        if (matchedMon) {
+            desktopRect = matchedMon->rect;
+            if (srcW > 0 && srcH > 0) {
+                desktopRect.width = srcW;
+                desktopRect.height = srcH;
+            }
+            matchedRect = (desktopRect.width > 0 && desktopRect.height > 0);
+        }
+    } else if (srcId == "window_capture" || srcId == "game_capture") {
+        const char* winSpecCStr = settings ? obs_data_get_string(settings, "window") : nullptr;
+        const std::string winSpec = winSpecCStr ? winSpecCStr : "";
+        const bool clientArea = settings ? obs_data_get_bool(settings, "client_area") : false;
+        const bool captureAnyFullscreen = settings ? obs_data_get_bool(settings, "capture_any_fullscreen") : false;
+
+        WindowSearchState wSearch{};
+        wSearch.target = tracemotion::ParseObsWindowSetting(winSpec);
+        wSearch.hintW = srcW;
+        wSearch.hintH = srcH;
+        wSearch.clientArea = clientArea;
+
+        if (!wSearch.target.windowClass.empty() || !wSearch.target.exeName.empty() || !wSearch.target.title.empty()) {
+            EnumWindows(FindObsTargetWindowProc, reinterpret_cast<LPARAM>(&wSearch));
+        }
+
+        if (!wSearch.bestHwnd && captureAnyFullscreen) {
+            HWND fg = GetForegroundWindow();
+            tracemotion::CaptureRect fgRect{};
+            if (tracemotion::TryQueryWindowCaptureRect(fg, clientArea, srcW, srcH, fgRect)) {
+                wSearch.bestHwnd = fg;
+                wSearch.bestRect = fgRect;
+            }
+        }
+
+        if (wSearch.bestHwnd && wSearch.bestRect.width > 0 && wSearch.bestRect.height > 0) {
+            desktopRect = wSearch.bestRect;
+            matchedRect = true;
+            trackedWin.hwnd = reinterpret_cast<uintptr_t>(wSearch.bestHwnd);
+            trackedWin.clientArea = clientArea;
+            trackedWin.canvasBaseWidth = search.baseWidth;
+            trackedWin.canvasBaseHeight = search.baseHeight;
+            trackedWin.itemTransform = xf;
+            trackedWin.sourceWidthHint = srcW;
+            trackedWin.sourceHeightHint = srcH;
+        }
+    }
+
+    if (settings) {
+        obs_data_release(settings);
+    }
+
+    if (!matchedRect) {
+        return;
+    }
+
+    const int effW = std::max(1, static_cast<int>(desktopRect.width) - std::max(0, xf.cropLeft) - std::max(0, xf.cropRight));
+    const int effH = std::max(1, static_cast<int>(desktopRect.height) - std::max(0, xf.cropTop) - std::max(0, xf.cropBottom));
+    float outX = 0.0f, outY = 0.0f, outW = 0.0f, outH = 0.0f;
+    tracemotion::ComputeItemCanvasPlacement(static_cast<float>(effW), static_cast<float>(effH), xf, outX, outY, outW, outH);
+    const float area = outW * outH;
+
+    if (!search.found || area > search.bestArea) {
+        search.found = true;
+        search.bestArea = area;
+        search.bestSourceId = srcId;
+        search.bestDesktopRect = desktopRect;
+        search.bestCanvas = tracemotion::ComputeCanvasMappingFromCaptureItem(
+            desktopRect, xf, search.baseWidth, search.baseHeight, search.outputWidth, search.outputHeight);
+        search.bestTrackedWindow = trackedWin;
+    }
+}
+
+bool ResolveActiveCaptureCanvasGeometry(
+    uint32_t baseWidth,
+    uint32_t baseHeight,
+    uint32_t outputWidth,
+    uint32_t outputHeight,
+    tracemotion::DisplayCanvasGeometry& outCanvas,
+    tracemotion::TrackedWindowConfig& outTrackedWindow,
+    std::string& outMatchedSourceId
+) {
+    ScopedPerMonitorDpiAwareness dpiGuard;
+
+    obs_source_t* sceneSrc = obs_frontend_get_current_scene();
+    if (!sceneSrc) {
+        return false;
+    }
+
+    obs_scene_t* scene = obs_scene_from_source(sceneSrc);
+    if (!scene) {
+        obs_source_release(sceneSrc);
+        return false;
+    }
+
+    CaptureCandidateSearch search{};
+    search.baseWidth = baseWidth;
+    search.baseHeight = baseHeight;
+    search.outputWidth = outputWidth;
+    search.outputHeight = outputHeight;
+    EnumDisplayMonitors(nullptr, nullptr, CollectMonitorProc, reinterpret_cast<LPARAM>(&search.monitors));
+
+    obs_scene_enum_items(
+        scene,
+        [](obs_scene_t*, obs_sceneitem_t* item, void* param) -> bool {
+            auto* ctx = static_cast<CaptureCandidateSearch*>(param);
+            EvaluateSceneItem(item, *ctx);
+            return true;
+        },
+        &search);
+
+    obs_source_release(sceneSrc);
+
+    if (!search.found) {
+        return false;
+    }
+
+    outCanvas = search.bestCanvas;
+    outTrackedWindow = search.bestTrackedWindow;
+    outMatchedSourceId = search.bestSourceId;
+    return true;
+}
 
 std::string GetCurrentRecordingOutputPath() {
     obs_output_t* recordingOutput = obs_frontend_get_recording_output();
@@ -93,11 +497,26 @@ void OnFrontendEvent(enum obs_frontend_event event, void* /*private_data*/) {
             const std::string outputPath = GetCurrentRecordingOutputPath();
             const uint64_t startPtsNs = os_gettime_ns();
 
-            blog(LOG_INFO, "[TraceMotion] Target output: %s (Canvas: %ux%u -> %ux%u)",
-                 outputPath.empty() ? "(pending determination)" : outputPath.c_str(),
-                 canvas.sourceWidth, canvas.sourceHeight, canvas.outputWidth, canvas.outputHeight);
+            tracemotion::TrackedWindowConfig trackedWindow{};
+            std::string matchedSourceId;
+            const bool resolvedSource = ResolveActiveCaptureCanvasGeometry(
+                canvas.sourceWidth,
+                canvas.sourceHeight,
+                canvas.outputWidth,
+                canvas.outputHeight,
+                canvas,
+                trackedWindow,
+                matchedSourceId);
 
-            worker.Start(outputPath, canvas, startPtsNs);
+            blog(LOG_INFO,
+                 "[TraceMotion] Target output: %s (Source: %s | CaptureOrigin: %d,%d | CaptureSpan: %ux%u -> Output: %ux%u)",
+                 outputPath.empty() ? "(pending determination)" : outputPath.c_str(),
+                 resolvedSource ? matchedSourceId.c_str() : "default-canvas",
+                 canvas.sourceX, canvas.sourceY,
+                 canvas.sourceWidth, canvas.sourceHeight,
+                 canvas.outputWidth, canvas.outputHeight);
+
+            worker.Start(outputPath, canvas, startPtsNs, trackedWindow);
             break;
         }
 

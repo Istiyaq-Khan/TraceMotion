@@ -53,6 +53,7 @@ void obs_frontend_add_event_callback(obs_frontend_event_cb callback, void *priva
 void obs_frontend_remove_event_callback(obs_frontend_event_cb callback, void *private_data);
 obs_output_t *obs_frontend_get_recording_output(void);
 char *obs_frontend_get_last_recording(void);
+obs_source_t *obs_frontend_get_current_scene(void);
 
 #ifdef __cplusplus
 }

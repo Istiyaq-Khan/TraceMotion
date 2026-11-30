@@ -1,6 +1,7 @@
 #pragma once
 
 #include "telemetry_common.hpp"
+#include "telemetry_geometry.hpp"
 
 #include <windows.h>
 #include <atomic>
@@ -27,8 +28,12 @@ public:
      * @param outputPath Full path of the video output file being recorded by OBS.
      * @param canvas Output video geometry and source crop offset.
      * @param startPtsNs OBS recording start timestamp from os_gettime_ns().
+     * @param trackedWindow Optional window-capture handle for live drag/move tracking.
      */
-    bool Start(const std::string& outputPath, const DisplayCanvasGeometry& canvas, uint64_t startPtsNs);
+    bool Start(const std::string& outputPath,
+               const DisplayCanvasGeometry& canvas,
+               uint64_t startPtsNs,
+               const TrackedWindowConfig& trackedWindow = TrackedWindowConfig{});
 
     /**
      * Pause telemetry capture, matching OBS recording pause.
@@ -69,11 +74,14 @@ private:
     CursorVisualType ClassifyDynamicCursor(HCURSOR hCursor) const;
     void SamplePositionAndState(InteractionType interaction, int32_t scrollDeltaY = 0, int32_t scrollDeltaX = 0, bool fromHook = false, bool activeTyping = false);
     bool QueryFocusedCaretNormalized(void* pUiaRaw, float& outX, float& outY, uint64_t nowNs);
+    void UpdateTrackedWindowGeometry(uint64_t nowNs);
     void FlushJsonToFile();
 
     // Configuration and state
     std::string videoOutputPath_;
     DisplayCanvasGeometry canvas_;
+    TrackedWindowConfig trackedWindow_{};
+    uint64_t lastWindowRectQueryNs_{0};
     uint64_t startPtsNs_{0};
     uint64_t lastPausePtsNs_{0};
     uint64_t accumulatedPausedNs_{0};
