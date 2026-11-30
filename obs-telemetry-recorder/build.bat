@@ -76,7 +76,7 @@ if not exist "build" mkdir "build"
 cl.exe /nologo /LD /std:c++20 /O2 /EHsc /utf-8 /Iinclude /Ideps\obs\include ^
     src\main.cpp src\telemetry_worker.cpp ^
     /Febuild\tracemotion-obs.dll /Fobuild\ ^
-    /link /nologo /LIBPATH:deps\obs\lib obs.lib obs-frontend-api.lib winmm.lib user32.lib gdi32.lib
+    /link /nologo /LIBPATH:deps\obs\lib obs.lib obs-frontend-api.lib winmm.lib user32.lib gdi32.lib ole32.lib oleaut32.lib
 
 if %ERRORLEVEL% neq 0 (
     echo.

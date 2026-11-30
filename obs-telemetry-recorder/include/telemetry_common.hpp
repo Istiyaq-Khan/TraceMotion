@@ -17,7 +17,9 @@ enum class InteractionType : uint8_t {
     DoubleClick = 2,
     RightClick = 3,
     MiddleClick = 4,
-    MouseUp = 5
+    MouseUp = 5,
+    Scroll = 6,
+    Typing = 7
 };
 
 inline constexpr std::string_view ToString(InteractionType type) noexcept {
@@ -28,6 +30,8 @@ inline constexpr std::string_view ToString(InteractionType type) noexcept {
         case InteractionType::RightClick: return "right-click";
         case InteractionType::MiddleClick: return "middle-click";
         case InteractionType::MouseUp: return "mouseup";
+        case InteractionType::Scroll: return "scroll";
+        case InteractionType::Typing: return "typing";
         default: return "move";
     }
 }
@@ -73,6 +77,12 @@ struct CursorSample {
     float cy{0.5f};
     InteractionType interaction{InteractionType::Move};
     CursorVisualType cursorType{CursorVisualType::Arrow};
+    int32_t scrollDelta{0};
+    int32_t scrollDeltaX{0};
+    bool isTyping{false};
+    bool hasTypingPos{false};
+    float typingX{0.5f};
+    float typingY{0.5f};
 };
 
 struct DisplayCanvasGeometry {

@@ -69,29 +69,30 @@
 
         // --- TEST 5: Automated Rig Construction Test ---
         if (typeof TraceMotion !== "undefined" && typeof TraceMotion.buildRig === "function") {
-            var vFile = new File("C:/Users/istiy/Videos/2026-11-03 18-25-30.mp4");
-            var jFile = new File("C:/Users/istiy/Videos/2026-11-03 18-25-30.mp4.cursor.json");
+            var vFile = new File("C:/Users/istiy/Videos/2026-11-29 23-08-04.mp4");
+            var jFile = new File("C:/Users/istiy/Videos/2026-11-29 23-08-04.mp4.cursor.json");
 
             if (vFile.exists && jFile.exists) {
                 var testComp = TraceMotion.buildRig(vFile, jFile, {
                     cursorStyle: "tahoe",
-                    preferSvg: false,
-                    cursorScalePct: 100.0,
-                    dynamicCursorStates: true,
+                    cursorScale: 100.0,
+                    enableAutoStates: true,
                     swayAmount: 0.4,
-                    createClickBounce: true,
-                    clickEffect: "ripple",
-                    clickEffectColor: "#2563EB",
-                    clickEffectScale: 100.0,
+                    enableClickBounce: true,
+                    enableVelocitySway: true,
+                    clickEffect: "#2563EB",
                     zoomMode: "auto-cluster",
                     zoomDepthScale: 1.80,
-                    cursorSmoothing: 0.67,
-                    motionPreset: "smooth",
+                    motionFeel: "natural",
+                    enableTypingSpeedup: true,
+                    enableTypingZoom: true,
+                    enableScrollSpeedup: true,
+                    enableScrollZoom: true,
                     enableMotionBlur: false,
                     cornerRadius: 20.0,
                     shadowIntensity: 65.0,
                     canvasMargin: 12.0,
-                    backgroundPreset: "tahoe-dawn",
+                    wallpaper: "tahoe-light.jpg",
                     simplificationTolerance: 0.25,
                     silent: true // Prevents blocking alert dialog in automated tests
                 });
@@ -102,13 +103,12 @@
                     var hasController = !!testComp.layer("TraceMotion_Camera_Controller");
                     var hasCursor = false;
                     var hasMatte = !!testComp.layer("TraceMotion_Window_Matte");
-                    var hasBg = !!testComp.layer("TraceMotion_Background");
+                    var hasBg = false;
 
                     for (var l = 1; l <= testComp.numLayers; l++) {
-                        if (testComp.layer(l).name.indexOf("TraceMotion_Cursor") === 0) {
-                            hasCursor = true;
-                            break;
-                        }
+                        var lname = testComp.layer(l).name;
+                        if (lname.indexOf("TraceMotion_Cursor") === 0) hasCursor = true;
+                        if (lname.indexOf("TraceMotion_Background") === 0) hasBg = true;
                     }
 
                     if (hasController && hasCursor && hasMatte && hasBg) {

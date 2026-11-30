@@ -1,7 +1,11 @@
 #include "telemetry_worker.hpp"
 #include <util/platform.h>
 
+#include <UIAutomation.h>
+#include <objbase.h>
+#include <oleauto.h>
 #include <cmath>
+#include <cctype>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -12,6 +16,8 @@
 #include <timeapi.h>
 
 #pragma comment(lib, "winmm.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "oleaut32.lib")
 
 namespace tracemotion {
 
@@ -25,6 +31,42 @@ LRESULT CALLBACK LowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
         }
     }
     return CallNextHookEx(nullptr, nCode, wParam, lParam);
+}
+
+LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode == HC_ACTION && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
+        const auto* kbStruct = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+        if (kbStruct) {
+            GetGlobalTelemetryWorker().OnLowLevelKeyboardHook(wParam, *kbStruct);
+        }
+    }
+    return CallNextHookEx(nullptr, nCode, wParam, lParam);
+}
+
+bool IsIgnoredTypingVirtualKey(DWORD vkCode) noexcept {
+    switch (vkCode) {
+        case VK_SHIFT:
+        case VK_LSHIFT:
+        case VK_RSHIFT:
+        case VK_CONTROL:
+        case VK_LCONTROL:
+        case VK_RCONTROL:
+        case VK_MENU:
+        case VK_LMENU:
+        case VK_RMENU:
+        case VK_LWIN:
+        case VK_RWIN:
+        case VK_CAPITAL:
+        case VK_NUMLOCK:
+        case VK_SCROLL:
+        case VK_ESCAPE:
+        case VK_SNAPSHOT:
+        case VK_PRINT:
+        case VK_PAUSE:
+            return true;
+        default:
+            return (vkCode >= VK_F1 && vkCode <= VK_F24);
+    }
 }
 
 } // namespace
@@ -268,7 +310,7 @@ CursorVisualType TelemetryWorker::ClassifyDynamicCursor(HCURSOR hCursor) const {
     return CursorVisualType::Arrow;
 }
 
-CursorVisualType TelemetryWorker::QueryCurrentCursorType() const {
+CursorVisualType TelemetryWorker::QueryCurrentCursorType(bool allowDynamicInspect) const {
     CURSORINFO ci{};
     ci.cbSize = sizeof(ci);
     if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor != nullptr) {
@@ -286,7 +328,11 @@ CursorVisualType TelemetryWorker::QueryCurrentCursorType() const {
             return dIt->second;
         }
 
-        // Path 3: Inspect icon info and mask geometry
+        if (!allowDynamicInspect) {
+            return lastKnownCursorType_;
+        }
+
+        // Path 3: Inspect icon info and mask geometry (worker thread only)
         const CursorVisualType detected = ClassifyDynamicCursor(ci.hCursor);
         if (dynamicCursorCache_.size() > 512) {
             dynamicCursorCache_.clear();
@@ -312,6 +358,19 @@ bool TelemetryWorker::Start(const std::string& outputPath, const DisplayCanvasGe
     lastLeftClickTimeMs_ = 0;
     lastLeftClickCx_ = 0.0f;
     lastLeftClickCy_ = 0.0f;
+
+    mouseHookActive_.store(false, std::memory_order_release);
+    uint8_t initMask = 0;
+    if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) initMask |= 0x01;
+    if ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0) initMask |= 0x02;
+    if ((GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0) initMask |= 0x04;
+    hookButtonMask_.store(initMask, std::memory_order_release);
+
+    lastKeyEventNs_.store(0, std::memory_order_release);
+    pendingTypingEvent_.store(false, std::memory_order_release);
+    lastCaretQueryNs_ = 0;
+    hasLastCaretPos_ = false;
+    hasLastTextAnchor_ = false;
 
     {
         std::lock_guard<std::mutex> lock(bufferMutex_);
@@ -372,35 +431,206 @@ bool TelemetryWorker::Stop(uint64_t /*stopPtsNs*/, const std::string& overrideOu
     return true;
 }
 
-void TelemetryWorker::OnLowLevelMouseHook(WPARAM wParam, const MSLLHOOKSTRUCT& /*info*/) {
+void TelemetryWorker::OnLowLevelMouseHook(WPARAM wParam, const MSLLHOOKSTRUCT& info) {
     if (!isRunning_.load(std::memory_order_acquire) || isPaused_.load(std::memory_order_acquire)) {
         return;
     }
 
-    InteractionType interaction = InteractionType::Move;
     switch (wParam) {
         case WM_LBUTTONDOWN:
-            interaction = InteractionType::Click;
-            break;
+            hookButtonMask_.fetch_or(0x01, std::memory_order_acq_rel);
+            SamplePositionAndState(InteractionType::Click, 0, 0, true);
+            return;
         case WM_RBUTTONDOWN:
-            interaction = InteractionType::RightClick;
-            break;
+            hookButtonMask_.fetch_or(0x02, std::memory_order_acq_rel);
+            SamplePositionAndState(InteractionType::RightClick, 0, 0, true);
+            return;
         case WM_MBUTTONDOWN:
-            interaction = InteractionType::MiddleClick;
-            break;
+            hookButtonMask_.fetch_or(0x04, std::memory_order_acq_rel);
+            SamplePositionAndState(InteractionType::MiddleClick, 0, 0, true);
+            return;
         case WM_LBUTTONUP:
+            hookButtonMask_.fetch_and(static_cast<uint8_t>(~0x01), std::memory_order_acq_rel);
+            SamplePositionAndState(InteractionType::MouseUp, 0, 0, true);
+            return;
         case WM_RBUTTONUP:
+            hookButtonMask_.fetch_and(static_cast<uint8_t>(~0x02), std::memory_order_acq_rel);
+            SamplePositionAndState(InteractionType::MouseUp, 0, 0, true);
+            return;
         case WM_MBUTTONUP:
-            interaction = InteractionType::MouseUp;
-            break;
+            hookButtonMask_.fetch_and(static_cast<uint8_t>(~0x04), std::memory_order_acq_rel);
+            SamplePositionAndState(InteractionType::MouseUp, 0, 0, true);
+            return;
+        case WM_MOUSEWHEEL: {
+            const int16_t rawDelta = static_cast<int16_t>(HIWORD(info.mouseData));
+            if (rawDelta != 0) {
+                // Positive deltaY follows scroll-down convention; non-zero signals scroll activity
+                SamplePositionAndState(InteractionType::Scroll, -static_cast<int32_t>(rawDelta), 0, true);
+            }
+            return;
+        }
+        case WM_MOUSEHWHEEL: {
+            const int16_t rawDelta = static_cast<int16_t>(HIWORD(info.mouseData));
+            if (rawDelta != 0) {
+                SamplePositionAndState(InteractionType::Scroll, 0, static_cast<int32_t>(rawDelta), true);
+            }
+            return;
+        }
         default:
             return;
     }
-
-    SamplePositionAndState(interaction);
 }
 
-void TelemetryWorker::SamplePositionAndState(InteractionType interaction) {
+void TelemetryWorker::OnLowLevelKeyboardHook(WPARAM /*wParam*/, const KBDLLHOOKSTRUCT& info) {
+    if (!isRunning_.load(std::memory_order_acquire) || isPaused_.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (IsIgnoredTypingVirtualKey(info.vkCode)) {
+        return;
+    }
+    if ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0 ||
+        ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0) {
+        return;
+    }
+    // Privacy-safe: record only timestamp + activity flag; never store key codes or text
+    lastKeyEventNs_.store(os_gettime_ns(), std::memory_order_release);
+    pendingTypingEvent_.store(true, std::memory_order_release);
+}
+
+bool TelemetryWorker::QueryFocusedCaretNormalized(void* pUiaRaw, float& outX, float& outY, uint64_t nowNs) {
+    const float denomW = (canvas_.sourceWidth > 0) ? static_cast<float>(canvas_.sourceWidth) : 1920.0f;
+    const float denomH = (canvas_.sourceHeight > 0) ? static_cast<float>(canvas_.sourceHeight) : 1080.0f;
+
+    auto tryNormalizeScreenPt = [&](double sx, double sy) -> bool {
+        const double relX = sx - static_cast<double>(canvas_.sourceX);
+        const double relY = sy - static_cast<double>(canvas_.sourceY);
+        if (relX < -200.0 || relX > denomW + 200.0 || relY < -200.0 || relY > denomH + 200.0) {
+            return false;
+        }
+        outX = std::clamp(static_cast<float>(relX / denomW), 0.0f, 1.0f);
+        outY = std::clamp(static_cast<float>(relY / denomH), 0.0f, 1.0f);
+        hasLastCaretPos_ = true;
+        lastCaretX_ = outX;
+        lastCaretY_ = outY;
+        return true;
+    };
+
+    // Path 1: Win32 GetGUIThreadInfo caret rectangle (fast, works across native controls)
+    HWND fg = GetForegroundWindow();
+    if (fg) {
+        DWORD tid = GetWindowThreadProcessId(fg, nullptr);
+        if (tid != 0) {
+            GUITHREADINFO gti{};
+            gti.cbSize = sizeof(gti);
+            if (GetGUIThreadInfo(tid, &gti) && gti.hwndCaret != nullptr) {
+                if (gti.rcCaret.right > gti.rcCaret.left || gti.rcCaret.bottom > gti.rcCaret.top) {
+                    POINT cpt{
+                        (gti.rcCaret.left + gti.rcCaret.right) / 2,
+                        (gti.rcCaret.top + gti.rcCaret.bottom) / 2
+                    };
+                    if (ClientToScreen(gti.hwndCaret, &cpt)) {
+                        if (tryNormalizeScreenPt(static_cast<double>(cpt.x), static_cast<double>(cpt.y))) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Path 2: Windows UI Automation TextPattern2 / TextPattern (throttled on worker thread)
+    auto* uia = static_cast<IUIAutomation*>(pUiaRaw);
+    if (uia && (nowNs - lastCaretQueryNs_) >= 45'000'000ULL) {
+        lastCaretQueryNs_ = nowNs;
+        IUIAutomationElement* focused = nullptr;
+        if (SUCCEEDED(uia->GetFocusedElement(&focused)) && focused != nullptr) {
+            auto extractFromRange = [&](IUIAutomationTextRange* range) -> bool {
+                if (!range) return false;
+                SAFEARRAY* rects = nullptr;
+                bool ok = false;
+                if (SUCCEEDED(range->GetBoundingRectangles(&rects)) && rects != nullptr) {
+                    LONG lb = 0, ub = -1;
+                    if (SafeArrayGetDim(rects) == 1 &&
+                        SUCCEEDED(SafeArrayGetLBound(rects, 1, &lb)) &&
+                        SUCCEEDED(SafeArrayGetUBound(rects, 1, &ub)) &&
+                        (ub - lb + 1) >= 4) {
+                        double* data = nullptr;
+                        if (SUCCEEDED(SafeArrayAccessData(rects, reinterpret_cast<void**>(&data))) && data != nullptr) {
+                            const double rw = data[2];
+                            const double rh = data[3];
+                            const double rx = data[0] + rw * 0.5;
+                            const double ry = data[1] + rh * 0.5;
+                            if (rh > 0.0 && (rx != 0.0 || ry != 0.0)) {
+                                ok = tryNormalizeScreenPt(rx, ry);
+                            }
+                            SafeArrayUnaccessData(rects);
+                        }
+                    }
+                    SafeArrayDestroy(rects);
+                }
+                return ok;
+            };
+
+            bool foundCaret = false;
+            IUnknown* unkPat2 = nullptr;
+            if (SUCCEEDED(focused->GetCurrentPattern(UIA_TextPattern2Id, &unkPat2)) && unkPat2 != nullptr) {
+                IUIAutomationTextPattern2* tp2 = nullptr;
+                if (SUCCEEDED(unkPat2->QueryInterface(IID_PPV_ARGS(&tp2))) && tp2 != nullptr) {
+                    BOOL isActive = FALSE;
+                    IUIAutomationTextRange* caretRange = nullptr;
+                    if (SUCCEEDED(tp2->GetCaretRange(&isActive, &caretRange)) && caretRange != nullptr) {
+                        foundCaret = extractFromRange(caretRange);
+                        caretRange->Release();
+                    }
+                    tp2->Release();
+                }
+                unkPat2->Release();
+            }
+
+            if (!foundCaret) {
+                IUnknown* unkPat = nullptr;
+                if (SUCCEEDED(focused->GetCurrentPattern(UIA_TextPatternId, &unkPat)) && unkPat != nullptr) {
+                    IUIAutomationTextPattern* tp = nullptr;
+                    if (SUCCEEDED(unkPat->QueryInterface(IID_PPV_ARGS(&tp))) && tp != nullptr) {
+                        IUIAutomationTextRangeArray* selArr = nullptr;
+                        if (SUCCEEDED(tp->GetSelection(&selArr)) && selArr != nullptr) {
+                            int len = 0;
+                            if (SUCCEEDED(selArr->get_Length(&len)) && len > 0) {
+                                IUIAutomationTextRange* selRange = nullptr;
+                                if (SUCCEEDED(selArr->GetElement(0, &selRange)) && selRange != nullptr) {
+                                    foundCaret = extractFromRange(selRange);
+                                    selRange->Release();
+                                }
+                            }
+                            selArr->Release();
+                        }
+                        tp->Release();
+                    }
+                    unkPat->Release();
+                }
+            }
+
+            focused->Release();
+            if (foundCaret) {
+                return true;
+            }
+        }
+    }
+
+    if (hasLastCaretPos_) {
+        outX = lastCaretX_;
+        outY = lastCaretY_;
+        return true;
+    }
+    if (hasLastTextAnchor_) {
+        outX = lastTextAnchorX_;
+        outY = lastTextAnchorY_;
+        return true;
+    }
+    return false;
+}
+
+void TelemetryWorker::SamplePositionAndState(InteractionType interaction, int32_t scrollDeltaY, int32_t scrollDeltaX, bool fromHook, bool activeTyping) {
     POINT pt{};
     if (!GetPhysicalCursorPos(&pt)) {
         GetCursorPos(&pt);
@@ -422,6 +652,8 @@ void TelemetryWorker::SamplePositionAndState(InteractionType interaction) {
     }
     const uint32_t timeMs = static_cast<uint32_t>(elapsedNs / 1'000'000ULL);
 
+    const CursorVisualType cursorType = QueryCurrentCursorType(!fromHook);
+
     if (interaction == InteractionType::Click) {
         const float dist = std::hypot(cx - lastLeftClickCx_, cy - lastLeftClickCy_);
         if (lastLeftClickTimeMs_ > 0 &&
@@ -432,9 +664,15 @@ void TelemetryWorker::SamplePositionAndState(InteractionType interaction) {
         lastLeftClickTimeMs_ = timeMs;
         lastLeftClickCx_ = cx;
         lastLeftClickCy_ = cy;
+        hasLastCaretPos_ = false;
+        hasLastTextAnchor_ = true;
+        lastTextAnchorX_ = cx;
+        lastTextAnchorY_ = cy;
+    } else if (cursorType == CursorVisualType::Text) {
+        hasLastTextAnchor_ = true;
+        lastTextAnchorX_ = cx;
+        lastTextAnchorY_ = cy;
     }
-
-    const CursorVisualType cursorType = QueryCurrentCursorType();
 
     CursorSample sample{};
     sample.timeMs = timeMs;
@@ -442,11 +680,38 @@ void TelemetryWorker::SamplePositionAndState(InteractionType interaction) {
     sample.cy = cy;
     sample.interaction = interaction;
     sample.cursorType = cursorType;
+    sample.scrollDelta = (scrollDeltaY != 0) ? scrollDeltaY : scrollDeltaX;
+    sample.scrollDeltaX = scrollDeltaX;
+    sample.isTyping = (interaction == InteractionType::Typing) || (activeTyping && interaction == InteractionType::Move);
+
+    if (sample.isTyping) {
+        sample.hasTypingPos = true;
+        if (hasLastCaretPos_) {
+            sample.typingX = lastCaretX_;
+            sample.typingY = lastCaretY_;
+        } else if (hasLastTextAnchor_) {
+            sample.typingX = lastTextAnchorX_;
+            sample.typingY = lastTextAnchorY_;
+        } else {
+            sample.typingX = cx;
+            sample.typingY = cy;
+        }
+    }
 
     {
         std::lock_guard<std::mutex> lock(bufferMutex_);
         if (!samples_.empty()) {
-            const auto& prev = samples_.back();
+            auto& prev = samples_.back();
+            if (prev.timeMs == timeMs) {
+                if (interaction == InteractionType::Move && prev.interaction != InteractionType::Move) {
+                    return;
+                }
+                if (interaction == InteractionType::Scroll && prev.interaction == InteractionType::Scroll) {
+                    prev.scrollDelta += sample.scrollDelta;
+                    prev.scrollDeltaX += sample.scrollDeltaX;
+                    return;
+                }
+            }
             if (prev.timeMs == timeMs && prev.interaction == interaction &&
                 std::abs(prev.cx - cx) < 0.0001f && std::abs(prev.cy - cy) < 0.0001f) {
                 return;
@@ -466,6 +731,14 @@ void TelemetryWorker::WorkerLoop() {
         pfnSetThreadDpi(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 
+    const HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool comInitialized = (coHr == S_OK || coHr == S_FALSE);
+    IUIAutomation* uia = nullptr;
+    if (SUCCEEDED(coHr) || coHr == RPC_E_CHANGED_MODE) {
+        CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                         IID_IUIAutomation, reinterpret_cast<void**>(&uia));
+    }
+
     timeBeginPeriod(1);
 
     HMODULE hModule = nullptr;
@@ -474,7 +747,9 @@ void TelemetryWorker::WorkerLoop() {
 
     if (hModule) {
         mouseHook_ = SetWindowsHookEx(WH_MOUSE_LL, LowLevelMouseProc, hModule, 0);
+        keyboardHook_ = SetWindowsHookEx(WH_KEYBOARD_LL, LowLevelKeyboardProc, hModule, 0);
     }
+    mouseHookActive_.store(mouseHook_ != nullptr, std::memory_order_release);
 
     constexpr uint32_t sampleIntervalMs = 1000 / DEFAULT_SAMPLE_RATE_HZ;
     auto nextTick = std::chrono::steady_clock::now() + std::chrono::milliseconds(sampleIntervalMs);
@@ -498,30 +773,48 @@ void TelemetryWorker::WorkerLoop() {
         }
 
         if (!isPaused_.load(std::memory_order_acquire)) {
-            const bool isLDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-            const bool isRDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
-            const bool isMDown = (GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0;
+            const uint64_t nowNs = os_gettime_ns();
+            const bool typingSignal = pendingTypingEvent_.exchange(false, std::memory_order_acq_rel);
+            const uint64_t lastKeyNs = lastKeyEventNs_.load(std::memory_order_acquire);
+            const bool recentTyping = typingSignal || (lastKeyNs > 0 && nowNs > lastKeyNs && (nowNs - lastKeyNs) <= 180'000'000ULL);
 
-            InteractionType interaction = InteractionType::Move;
-            if (isLDown && !wasLDown) {
-                interaction = InteractionType::Click;
-            } else if (!isLDown && wasLDown) {
-                interaction = InteractionType::MouseUp;
-            } else if (isRDown && !wasRDown) {
-                interaction = InteractionType::RightClick;
-            } else if (!isRDown && wasRDown) {
-                interaction = InteractionType::MouseUp;
-            } else if (isMDown && !wasMDown) {
-                interaction = InteractionType::MiddleClick;
-            } else if (!isMDown && wasMDown) {
-                interaction = InteractionType::MouseUp;
+            if (recentTyping) {
+                float dummyX = 0.5f, dummyY = 0.5f;
+                QueryFocusedCaretNormalized(uia, dummyX, dummyY, nowNs);
             }
 
-            wasLDown = isLDown;
-            wasRDown = isRDown;
-            wasMDown = isMDown;
+            InteractionType interaction = typingSignal ? InteractionType::Typing : InteractionType::Move;
 
-            SamplePositionAndState(interaction);
+            if (!mouseHookActive_.load(std::memory_order_acquire)) {
+                const bool isLDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+                const bool isRDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+                const bool isMDown = (GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0;
+
+                if (isLDown && !wasLDown) {
+                    interaction = InteractionType::Click;
+                } else if (!isLDown && wasLDown) {
+                    interaction = InteractionType::MouseUp;
+                } else if (isRDown && !wasRDown) {
+                    interaction = InteractionType::RightClick;
+                } else if (!isRDown && wasRDown) {
+                    interaction = InteractionType::MouseUp;
+                } else if (isMDown && !wasMDown) {
+                    interaction = InteractionType::MiddleClick;
+                } else if (!isMDown && wasMDown) {
+                    interaction = InteractionType::MouseUp;
+                }
+
+                wasLDown = isLDown;
+                wasRDown = isRDown;
+                wasMDown = isMDown;
+            } else {
+                const uint8_t mask = hookButtonMask_.load(std::memory_order_acquire);
+                wasLDown = (mask & 0x01) != 0;
+                wasRDown = (mask & 0x02) != 0;
+                wasMDown = (mask & 0x04) != 0;
+            }
+
+            SamplePositionAndState(interaction, 0, 0, false, recentTyping);
         }
 
         const auto now = std::chrono::steady_clock::now();
@@ -535,9 +828,22 @@ void TelemetryWorker::WorkerLoop() {
         }
     }
 
+    if (keyboardHook_) {
+        UnhookWindowsHookEx(keyboardHook_);
+        keyboardHook_ = nullptr;
+    }
     if (mouseHook_) {
         UnhookWindowsHookEx(mouseHook_);
         mouseHook_ = nullptr;
+    }
+    mouseHookActive_.store(false, std::memory_order_release);
+
+    if (uia) {
+        uia->Release();
+        uia = nullptr;
+    }
+    if (comInitialized) {
+        CoUninitialize();
     }
 
     timeEndPeriod(1);
@@ -562,7 +868,7 @@ void TelemetryWorker::FlushJsonToFile() {
                     for (const auto& entry : std::filesystem::directory_iterator(videosDir)) {
                         if (entry.is_regular_file()) {
                             auto ext = entry.path().extension().string();
-                            for (auto& c : ext) c = static_cast<char>(tolower(c));
+                            for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                             if (ext == ".mkv" || ext == ".mp4" || ext == ".mov" || ext == ".flv" || ext == ".ts") {
                                 auto lastTime = entry.last_write_time();
                                 if (newestFile.empty() || lastTime > newestTime) {
@@ -609,8 +915,26 @@ void TelemetryWorker::FlushJsonToFile() {
             << "\"cx\":" << std::fixed << std::setprecision(4) << s.cx << ","
             << "\"cy\":" << std::fixed << std::setprecision(4) << s.cy << ","
             << "\"interactionType\":\"" << ToString(s.interaction) << "\","
-            << "\"cursorType\":\"" << ToString(s.cursorType) << "\""
-            << "}";
+            << "\"cursorType\":\"" << ToString(s.cursorType) << "\"";
+
+        if (s.interaction == InteractionType::Scroll) {
+            const int32_t dy = (s.scrollDelta != 0) ? s.scrollDelta : s.scrollDeltaX;
+            out << ",\"isScrolling\":true,\"scrollDelta\":" << s.scrollDelta
+                << ",\"deltaY\":" << dy;
+            if (s.scrollDeltaX != 0) {
+                out << ",\"deltaX\":" << s.scrollDeltaX;
+            }
+        }
+
+        if (s.isTyping) {
+            out << ",\"isTyping\":true";
+            if (s.hasTypingPos) {
+                out << ",\"typingX\":" << std::fixed << std::setprecision(4) << s.typingX
+                    << ",\"typingY\":" << std::fixed << std::setprecision(4) << s.typingY;
+            }
+        }
+
+        out << "}";
 
         if (i + 1 < samples_.size()) {
             out << ",";

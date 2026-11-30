@@ -254,6 +254,12 @@ TraceMotion writes compact, valid JSON matching Recordly's production schema wit
 
 ---
 
+## 🤝 Contributing & Known Issues
+
+Contributions are welcome! Please read **[CONTRIBUTING.md](CONTRIBUTING.md)** for setup, strict ES3 ExtendScript rules, and C++20 build instructions, and check **[problem.md](problem.md)** for the full engineering audit of current known issues and open contributor tasks.
+
+---
+
 ## 📄 License
 
 This project is licensed under the **MIT License** — feel free to use, modify, and distribute it for both commercial and personal projects. See `LICENSE` for details.

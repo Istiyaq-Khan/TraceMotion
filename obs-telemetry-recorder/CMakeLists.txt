@@ -96,7 +96,7 @@ if(DEFINED OBS_DIR)
         target_link_libraries(tracemotion-obs PRIVATE obs-frontend-api)
     endif()
 
-    target_link_libraries(tracemotion-obs PRIVATE winmm user32 gdi32)
+    target_link_libraries(tracemotion-obs PRIVATE winmm user32 gdi32 ole32 oleaut32)
 else()
     # Try find_package or fallback to standard OBS SDK search
     find_package(libobs QUIET)
@@ -109,18 +109,22 @@ else()
             winmm
             user32
             gdi32
+            ole32
+            oleaut32
         )
     else()
         message(STATUS "[TraceMotion] Standalone build: Using custom include directories.")
         message(STATUS "Tip: Specify -DOBS_DIR=\"C:/path/to/obs-studio\" to link with custom OBS builds.")
 
         target_include_directories(tracemotion-obs PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/../../deps/obs/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/deps/obs/include
         )
         target_link_libraries(tracemotion-obs PRIVATE
             winmm
             user32
             gdi32
+            ole32
+            oleaut32
         )
     endif()
 endif()

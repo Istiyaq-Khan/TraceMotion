@@ -691,6 +691,7 @@
         if (typeof s.scrollDelta === "number" && s.scrollDelta !== 0) return true;
         if (typeof s.wheelDelta === "number" && s.wheelDelta !== 0) return true;
         if (typeof s.deltaY === "number" && s.deltaY !== 0) return true;
+        if (typeof s.deltaX === "number" && s.deltaX !== 0) return true;
         return false;
     }
 
@@ -810,6 +811,13 @@
             }
         }
 
+        function isDragAtTime(tMs) {
+            for (var d = 0; d < dragIntervals.length; d++) {
+                if (tMs >= dragIntervals[d].startMs && tMs <= dragIntervals[d].endMs) return true;
+            }
+            return false;
+        }
+
         // 2. Detect Scroll Intervals (explicit wheel/scroll events)
         var scRunStart = -1;
         var scRunEnd = -1;
@@ -825,13 +833,15 @@
                     scCy = scS.cy;
                     scPoints = [{ timeMs: scS.timeMs, cx: scS.cx, cy: scS.cy }];
                 } else {
-                    if (scPoints.length === 0 || (scS.timeMs - scPoints[scPoints.length - 1].timeMs) >= 200) {
+                    var lastScPt = scPoints[scPoints.length - 1];
+                    var scDist = Math.sqrt(Math.pow(scS.cx - lastScPt.cx, 2) + Math.pow(scS.cy - lastScPt.cy, 2));
+                    if ((scS.timeMs - lastScPt.timeMs) >= 180 || scDist >= 0.015) {
                         scPoints.push({ timeMs: scS.timeMs, cx: scS.cx, cy: scS.cy });
                     }
                 }
                 scRunEnd = scS.timeMs;
             } else if (scRunStart >= 0 && (scS.timeMs - scRunEnd) > 750) {
-                var scFinalEnd = Math.min(totalMs, Math.max(scRunEnd + 180, scRunStart + 350));
+                var scFinalEnd = Math.min(totalMs, Math.max(scRunEnd + 220, scRunStart + 350));
                 scrollIntervals.push({
                     startMs: scRunStart,
                     endMs: scFinalEnd,
@@ -846,13 +856,13 @@
         if (scRunStart >= 0) {
             scrollIntervals.push({
                 startMs: scRunStart,
-                endMs: Math.min(totalMs, Math.max(scRunEnd + 180, scRunStart + 350)),
+                endMs: Math.min(totalMs, Math.max(scRunEnd + 220, scRunStart + 350)),
                 cx: scCx,
                 cy: scCy,
                 points: scPoints
             });
         }
-        var mergedScroll = mergeTimeIntervals(scrollIntervals, 650, 250, totalMs);
+        var mergedScroll = mergeTimeIntervals(scrollIntervals, 700, 220, totalMs);
 
         function isScrollAtTime(tMs) {
             for (var sd = 0; sd < mergedScroll.length; sd++) {
@@ -861,7 +871,15 @@
             return false;
         }
 
-        // 3. Detect explicit typing/key events with per-sample coordinates for camera follow
+        // 3. Detect explicit typing/key events with per-sample caret coordinates for camera follow
+        var hasExplicitTyping = false;
+        for (var et = 0; et < rawSamples.length; et++) {
+            if (isKeyTypingSample(rawSamples[et])) {
+                hasExplicitTyping = true;
+                break;
+            }
+        }
+
         var keyRunStart = -1;
         var keyRunEnd = -1;
         var keyRunCx = 0.5;
@@ -878,16 +896,18 @@
                     keyRunCy = ky;
                     keyPoints = [{ timeMs: ks.timeMs, cx: kx, cy: ky }];
                 } else {
-                    if (keyPoints.length === 0 || (ks.timeMs - keyPoints[keyPoints.length - 1].timeMs) >= 220) {
+                    var lastKeyPt = keyPoints[keyPoints.length - 1];
+                    var keyDist = Math.sqrt(Math.pow(kx - lastKeyPt.cx, 2) + Math.pow(ky - lastKeyPt.cy, 2));
+                    if (keyDist >= 0.010 || (ks.timeMs - lastKeyPt.timeMs) >= 220) {
                         keyPoints.push({ timeMs: ks.timeMs, cx: kx, cy: ky });
                     }
                 }
                 keyRunEnd = ks.timeMs;
-            } else if (keyRunStart >= 0 && (ks.timeMs - keyRunEnd) > 1100) {
-                if ((keyRunEnd - keyRunStart) >= 500) {
+            } else if (keyRunStart >= 0 && ((ks.timeMs - keyRunEnd) > 1100 || (isScrollSample(ks) && (ks.timeMs - keyRunEnd) > 350))) {
+                if ((keyRunEnd - keyRunStart) >= 350 || keyPoints.length >= 2) {
                     typingIntervals.push({
                         startMs: keyRunStart,
-                        endMs: keyRunEnd,
+                        endMs: Math.min(totalMs, Math.max(keyRunEnd + 180, keyRunStart + 450)),
                         cx: keyRunCx,
                         cy: keyRunCy,
                         points: keyPoints
@@ -897,64 +917,137 @@
                 keyPoints = [];
             }
         }
-        if (keyRunStart >= 0 && (keyRunEnd - keyRunStart) >= 500) {
+        if (keyRunStart >= 0 && ((keyRunEnd - keyRunStart) >= 350 || keyPoints.length >= 2)) {
             typingIntervals.push({
                 startMs: keyRunStart,
-                endMs: keyRunEnd,
+                endMs: Math.min(totalMs, Math.max(keyRunEnd + 180, keyRunStart + 450)),
                 cx: keyRunCx,
                 cy: keyRunCy,
                 points: keyPoints
             });
         }
 
-        // 4. Heuristic typing intervals: click in text field + stationary dwell
-        // Stops immediately on mouse movement, new click, or scroll event so scrolling NEVER mimics typing!
-        for (var c = 0; c < rawSamples.length; c++) {
-            var clickS = rawSamples[c];
-            if (clickS.interactionType === "click" || clickS.interactionType === "double-click") {
-                var isTextClick = (clickS.cursorType === "text");
-                if (!isTextClick) {
-                    for (var near = Math.max(0, c - 3); near < Math.min(rawSamples.length, c + 8); near++) {
-                        if (Math.abs(rawSamples[near].timeMs - clickS.timeMs) <= 450 && rawSamples[near].cursorType === "text") {
-                            isTextClick = true;
-                            break;
+        // 4. Heuristic typing fallback for legacy telemetry without keyboard events:
+        //    (a) Click in/near text field + stationary dwell (time-bounded 600ms lookahead)
+        //    (b) Sustained stationary I-beam dwell without click
+        if (!hasExplicitTyping) {
+            for (var c = 0; c < rawSamples.length; c++) {
+                var clickS = rawSamples[c];
+                if (clickS.interactionType === "click" || clickS.interactionType === "double-click") {
+                    var isTextClick = (clickS.cursorType === "text");
+                    if (!isTextClick) {
+                        for (var nb = c - 1; nb >= 0 && (clickS.timeMs - rawSamples[nb].timeMs) <= 250; nb--) {
+                            if (rawSamples[nb].cursorType === "text") {
+                                isTextClick = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!isTextClick) {
+                        for (var nf = c + 1; nf < rawSamples.length && (rawSamples[nf].timeMs - clickS.timeMs) <= 600; nf++) {
+                            if (rawSamples[nf].cursorType === "text") {
+                                isTextClick = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (isTextClick) {
+                        var windowEnd = Math.min(totalMs, clickS.timeMs + 60000);
+                        var maxDisp = 0;
+                        var lastStationaryMs = clickS.timeMs;
+                        var dwellPts = [{ timeMs: clickS.timeMs, cx: clickS.cx, cy: clickS.cy }];
+                        for (var w = c + 1; w < rawSamples.length && rawSamples[w].timeMs <= windowEnd; w++) {
+                            var sMove = rawSamples[w];
+                            if (isScrollSample(sMove) || isScrollAtTime(sMove.timeMs) || isDragAtTime(sMove.timeMs)) break;
+                            var mType = sMove.interactionType;
+                            if (mType === "click" || mType === "right-click" || mType === "middle-click") {
+                                var cDist = Math.sqrt(Math.pow(sMove.cx - clickS.cx, 2) + Math.pow(sMove.cy - clickS.cy, 2));
+                                if (cDist > 0.03) break;
+                            }
+                            var d = Math.sqrt(Math.pow(sMove.cx - clickS.cx, 2) + Math.pow(sMove.cy - clickS.cy, 2));
+                            if (d > maxDisp) maxDisp = d;
+                            if (maxDisp > 0.03) break;
+                            lastStationaryMs = sMove.timeMs;
+                            if ((sMove.timeMs - dwellPts[dwellPts.length - 1].timeMs) >= 350) {
+                                dwellPts.push({ timeMs: sMove.timeMs, cx: sMove.cx, cy: sMove.cy });
+                            }
+                        }
+                        if ((lastStationaryMs - clickS.timeMs) >= 900) {
+                            typingIntervals.push({
+                                startMs: Math.max(0, clickS.timeMs),
+                                endMs: Math.min(totalMs, lastStationaryMs),
+                                cx: clickS.cx,
+                                cy: clickS.cy,
+                                points: dwellPts
+                            });
+                            while (c < rawSamples.length - 1 && rawSamples[c + 1].timeMs <= lastStationaryMs) {
+                                c++;
+                            }
                         }
                     }
                 }
-                if (isTextClick) {
-                    var windowEnd = Math.min(totalMs, clickS.timeMs + 30000);
-                    var maxDisp = 0;
-                    var lastStationaryMs = clickS.timeMs;
-                    var dwellPts = [{ timeMs: clickS.timeMs, cx: clickS.cx, cy: clickS.cy }];
-                    for (var w = c + 1; w < rawSamples.length && rawSamples[w].timeMs <= windowEnd; w++) {
-                        var sMove = rawSamples[w];
-                        if (isScrollSample(sMove) || isScrollAtTime(sMove.timeMs)) break;
-                        var mType = sMove.interactionType;
-                        if (mType === "click" || mType === "right-click" || mType === "middle-click") {
-                            var cDist = Math.sqrt(Math.pow(sMove.cx - clickS.cx, 2) + Math.pow(sMove.cy - clickS.cy, 2));
-                            if (cDist > 0.03) break;
-                        }
-                        var d = Math.sqrt(Math.pow(sMove.cx - clickS.cx, 2) + Math.pow(sMove.cy - clickS.cy, 2));
-                        if (d > maxDisp) maxDisp = d;
-                        if (maxDisp > 0.03) break;
-                        lastStationaryMs = sMove.timeMs;
-                        if ((sMove.timeMs - dwellPts[dwellPts.length - 1].timeMs) >= 350) {
-                            dwellPts.push({ timeMs: sMove.timeMs, cx: sMove.cx, cy: sMove.cy });
+            }
+
+            // Sustained stationary text-cursor dwell without preceding click
+            var tdStart = -1;
+            var tdAnchor = null;
+            var tdLastMs = -1;
+            var tdPts = [];
+            for (var ti2 = 0; ti2 < rawSamples.length; ti2++) {
+                var ts = rawSamples[ti2];
+                var validTextPos = (ts.cursorType === "text" && !isScrollSample(ts) && !isScrollAtTime(ts.timeMs) && !isDragAtTime(ts.timeMs));
+                if (validTextPos) {
+                    if (tdStart < 0) {
+                        tdStart = ts.timeMs;
+                        tdAnchor = { cx: ts.cx, cy: ts.cy };
+                        tdLastMs = ts.timeMs;
+                        tdPts = [{ timeMs: ts.timeMs, cx: ts.cx, cy: ts.cy }];
+                    } else {
+                        var tdDist = Math.sqrt(Math.pow(ts.cx - tdAnchor.cx, 2) + Math.pow(ts.cy - tdAnchor.cy, 2));
+                        if (tdDist <= 0.025) {
+                            tdLastMs = ts.timeMs;
+                            if ((ts.timeMs - tdPts[tdPts.length - 1].timeMs) >= 350) {
+                                tdPts.push({ timeMs: ts.timeMs, cx: ts.cx, cy: ts.cy });
+                            }
+                        } else {
+                            if ((tdLastMs - tdStart) >= 1400) {
+                                typingIntervals.push({
+                                    startMs: tdStart,
+                                    endMs: tdLastMs,
+                                    cx: tdAnchor.cx,
+                                    cy: tdAnchor.cy,
+                                    points: tdPts
+                                });
+                            }
+                            tdStart = ts.timeMs;
+                            tdAnchor = { cx: ts.cx, cy: ts.cy };
+                            tdLastMs = ts.timeMs;
+                            tdPts = [{ timeMs: ts.timeMs, cx: ts.cx, cy: ts.cy }];
                         }
                     }
-                    if ((lastStationaryMs - clickS.timeMs) >= 900) {
+                } else if (tdStart >= 0) {
+                    if ((tdLastMs - tdStart) >= 1400) {
                         typingIntervals.push({
-                            startMs: Math.max(0, clickS.timeMs),
-                            endMs: Math.min(totalMs, lastStationaryMs),
-                            cx: clickS.cx,
-                            cy: clickS.cy,
-                            points: dwellPts
+                            startMs: tdStart,
+                            endMs: tdLastMs,
+                            cx: tdAnchor.cx,
+                            cy: tdAnchor.cy,
+                            points: tdPts
                         });
-                        while (c < rawSamples.length - 1 && rawSamples[c + 1].timeMs <= lastStationaryMs) {
-                            c++;
-                        }
                     }
+                    tdStart = -1;
+                    tdAnchor = null;
+                    tdPts = [];
                 }
+            }
+            if (tdStart >= 0 && (tdLastMs - tdStart) >= 1400) {
+                typingIntervals.push({
+                    startMs: tdStart,
+                    endMs: tdLastMs,
+                    cx: tdAnchor.cx,
+                    cy: tdAnchor.cy,
+                    points: tdPts
+                });
             }
         }
         var mergedTyping = mergeTimeIntervals(typingIntervals, 750, 300, totalMs);
@@ -1006,13 +1099,6 @@
             };
         }
 
-        function isDragAtTime(tMs) {
-            for (var d = 0; d < dragIntervals.length; d++) {
-                if (tMs >= dragIntervals[d].startMs && tMs <= dragIntervals[d].endMs) return true;
-            }
-            return false;
-        }
-
         return {
             dragIntervals: dragIntervals,
             typingIntervals: mergedTyping,
@@ -1026,11 +1112,7 @@
     }
 
     // =========================================================================
-    // Recordly Smart Zoom State Machine (Interval-Based Priority + main.jsx Base)
-    // - When Typing/Scroll Zoom toggles are OFF: runs 100% of main.jsx base clusters untouched.
-    // - When Typing/Scroll Zoom toggles are ON: active Typing/Scroll windows take strict
-    //   priority (clipping/suppressing overlapping base click zooms so zoom never stacks
-    //   or collides), then cleanly zoom back out and hand control back to main.jsx framing.
+    // Recordly Smart Zoom State Machine (Interval-Based Priority + Smooth Bridging)
     // =========================================================================
     function subtractPriorityWindows(baseSegs, priorityWindows, guardMs) {
         if (!priorityWindows || priorityWindows.length === 0) return baseSegs;
@@ -1085,9 +1167,9 @@
         var enableScrollZoom = opts.enableScrollZoom === true;
 
         var totalMs = durationSec * 1000.0;
-        // Exact main.jsx baseline constants
         var mergeGapMs = 2500;
-        var padMs = 500;
+        var prePadMs = 550;
+        var postPadMs = 850;
         var dwellMinMs = 450;
         var dwellMaxMs = 2600;
         var dwellMoveThresh = 0.02;
@@ -1098,13 +1180,16 @@
             for (var tp = 0; tp < typingIntervals.length; tp++) {
                 var tItem = typingIntervals[tp];
                 if (tItem.endMs > tItem.startMs + 150) {
+                    var tPts = (tItem.points && tItem.points.length > 0)
+                        ? tItem.points.slice(0)
+                        : [{ timeMs: tItem.startMs, cx: tItem.cx, cy: tItem.cy }];
                     typingWindows.push({
                         startMs: Math.max(0, tItem.startMs),
-                        endMs: Math.min(totalMs, tItem.endMs),
-                        cx: tItem.cx,
-                        cy: tItem.cy,
+                        endMs: Math.min(totalMs, Math.max(tItem.endMs, tItem.startMs + 850)),
+                        cx: tPts[0].cx,
+                        cy: tPts[0].cy,
                         kind: "typing",
-                        points: (tItem.points && tItem.points.length > 0) ? tItem.points.slice(0) : [{ timeMs: tItem.startMs, cx: tItem.cx, cy: tItem.cy }]
+                        points: tPts
                     });
                 }
             }
@@ -1114,19 +1199,22 @@
         if (enableScrollZoom && scrollIntervals && scrollIntervals.length > 0) {
             for (var sc = 0; sc < scrollIntervals.length; sc++) {
                 var scItem = scrollIntervals[sc];
-                if (scItem.endMs > scItem.startMs + 150) {
+                if (scItem.endMs > scItem.startMs + 120) {
+                    var scPts = (scItem.points && scItem.points.length > 0)
+                        ? scItem.points.slice(0)
+                        : [{ timeMs: scItem.startMs, cx: scItem.cx, cy: scItem.cy }];
                     rawScrollWindows.push({
                         startMs: Math.max(0, scItem.startMs),
-                        endMs: Math.min(totalMs, scItem.endMs),
-                        cx: scItem.cx,
-                        cy: scItem.cy,
+                        // Smooth recovery tail beyond raw scroll stop so short scrolls never vanish
+                        endMs: Math.min(totalMs, Math.max(scItem.endMs + 450, scItem.startMs + 950)),
+                        cx: scPts[0].cx,
+                        cy: scPts[0].cy,
                         kind: "scroll",
-                        points: (scItem.points && scItem.points.length > 0) ? scItem.points.slice(0) : []
+                        points: scPts
                     });
                 }
             }
         }
-        // Typing takes priority over Scroll if both ever overlap
         var scrollWindows = subtractPriorityWindows(rawScrollWindows, typingWindows, 120);
 
         var priorityWindows = typingWindows.concat(scrollWindows);
@@ -1141,12 +1229,11 @@
             return false;
         }
 
-        // 2. Build main.jsx Original Click + Dwell Clusters (Untouched outside priority windows)
+        // 2. Build Click + Dwell Clusters (never treating scroll bursts as stationary dwell)
         var baseClusters = [];
         if (includeBaseAutoZoom) {
             var baseCandidates = [];
 
-            // Explicit Clicks from Telemetry (main.jsx exact)
             for (var i = 0; i < rawSamples.length; i++) {
                 var s = rawSamples[i];
                 var it = s.interactionType;
@@ -1161,19 +1248,18 @@
                 }
             }
 
-            // Dwell Heuristic Candidates (main.jsx exact)
             var runStart = 0;
             for (var j = 1; j < rawSamples.length; j++) {
                 var prev = rawSamples[j - 1];
                 var curr = rawSamples[j];
                 var dist = Math.sqrt(Math.pow(curr.cx - prev.cx, 2) + Math.pow(curr.cy - prev.cy, 2));
-                if (dist > dwellMoveThresh || (priorityWindows.length > 0 && isScrollSample(curr))) {
+                if (dist > dwellMoveThresh || isScrollSample(curr) || isKeyTypingSample(curr)) {
                     var rLen = j - runStart;
                     if (rLen >= 2) {
                         var startS = rawSamples[runStart];
                         var endS = rawSamples[j - 1];
                         var runDur = endS.timeMs - startS.timeMs;
-                        if (runDur >= dwellMinMs && runDur <= dwellMaxMs) {
+                        if (runDur >= dwellMinMs && runDur <= dwellMaxMs && !isScrollSample(startS)) {
                             var midMs = Math.round((startS.timeMs + endS.timeMs) / 2);
                             if (priorityWindows.length === 0 || !isInsidePriority(midMs, 150)) {
                                 var sumX = 0, sumY = 0;
@@ -1199,62 +1285,52 @@
 
                 var curStart = baseCandidates[0].timeMs;
                 var curEnd = baseCandidates[0].timeMs;
-                var bestStrength = baseCandidates[0].strength;
-                var bestCx = baseCandidates[0].cx;
-                var bestCy = baseCandidates[0].cy;
-                var sumCx = baseCandidates[0].cx;
-                var sumCy = baseCandidates[0].cy;
-                var count = 1;
+                var firstCx = baseCandidates[0].cx;
+                var firstCy = baseCandidates[0].cy;
+                var clusterPts = [{ timeMs: baseCandidates[0].timeMs, cx: firstCx, cy: firstCy }];
 
                 for (var k = 1; k < baseCandidates.length; k++) {
                     var c = baseCandidates[k];
                     var gap = c.timeMs - curEnd;
                     if (gap <= mergeGapMs) {
                         curEnd = Math.max(curEnd, c.timeMs);
-                        if (c.strength > bestStrength) {
-                            bestStrength = c.strength;
-                            bestCx = c.cx;
-                            bestCy = c.cy;
+                        var lastWp = clusterPts[clusterPts.length - 1];
+                        var wpDist = Math.sqrt(Math.pow(c.cx - lastWp.cx, 2) + Math.pow(c.cy - lastWp.cy, 2));
+                        if (wpDist >= 0.08 && (c.timeMs - lastWp.timeMs) >= 250) {
+                            clusterPts.push({ timeMs: c.timeMs, cx: c.cx, cy: c.cy });
                         }
-                        sumCx += c.cx;
-                        sumCy += c.cy;
-                        count++;
                     } else {
                         baseClusters.push({
-                            startMs: Math.max(0, curStart - padMs),
-                            endMs: Math.min(totalMs, curEnd + padMs),
-                            cx: bestCx !== undefined ? bestCx : (sumCx / count),
-                            cy: bestCy !== undefined ? bestCy : (sumCy / count),
+                            startMs: Math.max(0, curStart - prePadMs),
+                            endMs: Math.min(totalMs, curEnd + postPadMs),
+                            cx: firstCx,
+                            cy: firstCy,
                             kind: "base",
-                            points: []
+                            points: clusterPts
                         });
                         curStart = c.timeMs;
                         curEnd = c.timeMs;
-                        bestStrength = c.strength;
-                        bestCx = c.cx;
-                        bestCy = c.cy;
-                        sumCx = c.cx;
-                        sumCy = c.cy;
-                        count = 1;
+                        firstCx = c.cx;
+                        firstCy = c.cy;
+                        clusterPts = [{ timeMs: c.timeMs, cx: c.cx, cy: c.cy }];
                     }
                 }
                 baseClusters.push({
-                    startMs: Math.max(0, curStart - padMs),
-                    endMs: Math.min(totalMs, curEnd + padMs),
-                    cx: bestCx !== undefined ? bestCx : (sumCx / count),
-                    cy: bestCy !== undefined ? bestCy : (sumCy / count),
+                    startMs: Math.max(0, curStart - prePadMs),
+                    endMs: Math.min(totalMs, curEnd + postPadMs),
+                    cx: firstCx,
+                    cy: firstCy,
                     kind: "base",
-                    points: []
+                    points: clusterPts
                 });
 
-                // Carve out any base cluster overlap with active Typing/Scroll priority windows
                 if (priorityWindows.length > 0) {
                     baseClusters = subtractPriorityWindows(baseClusters, priorityWindows, 150);
                 }
             }
         }
 
-        // 3. Combine Strictly Disjoint Base Clusters + Priority Windows and Clamp to Viewport Bounds
+        // 3. Combine Base Clusters + Priority Windows and Clamp to Viewport Bounds
         var allClusters = baseClusters.concat(priorityWindows);
         if (allClusters.length === 0) return [];
         allClusters.sort(function (a, b) { return a.startMs - b.startMs; });
@@ -1297,8 +1373,21 @@
     }
 
     // =========================================================================
-    // Guaranteed Non-Stuck Zoom Keyframe Emitter (Comp-Time Priority State Machine)
+    // Smooth Zoom & Pan Keyframe Emitter (Non-Bouncing Bridging + Caret Follow)
     // =========================================================================
+    function setLinearSpatialOnly(prop, keyIdx) {
+        try {
+            prop.setSpatialContinuousAtKey(keyIdx, false);
+            prop.setSpatialAutoBezierAtKey(keyIdx, false);
+            var v = prop.keyValue(keyIdx);
+            if (v instanceof Array && v.length === 3) {
+                prop.setSpatialTangentsAtKey(keyIdx, [0, 0, 0], [0, 0, 0]);
+            } else if (v instanceof Array && v.length === 2) {
+                prop.setSpatialTangentsAtKey(keyIdx, [0, 0], [0, 0]);
+            }
+        } catch (e) {}
+    }
+
     function applyZoomSegmentsToController(controller, clusters, activeTimeMapFn, compDuration, footageW, footageH, targetZoomScale) {
         var zProp = controller.effect("Zoom Scale")("Slider");
         var pProp = controller.effect("Camera Focus")("Point");
@@ -1311,39 +1400,44 @@
             return;
         }
 
-        // Convert to comp-time and guarantee strict non-overlapping separation
-        // Priority ("typing"/"scroll") windows NEVER get merged with or overridden by "base" segments!
+        // Convert to comp-time and ensure priority windows aren't discarded by 2x compression
         var compSegs = [];
         var minGapSec = 0.08;
         for (var i = 0; i < clusters.length; i++) {
             var cl = clusters[i];
+            var isPrio = (cl.kind === "typing" || cl.kind === "scroll");
             var tStart = Math.max(0.0, activeTimeMapFn(cl.startSec).compSec);
             var tEnd = Math.min(compDuration, activeTimeMapFn(cl.endSec).compSec);
-            if (tEnd - tStart < 0.20) continue;
+
+            if (isPrio && (tEnd - tStart) < 0.90) {
+                var nextRawStart = (i + 1 < clusters.length) ? activeTimeMapFn(clusters[i + 1].startSec).compSec : compDuration;
+                tEnd = Math.min(compDuration, Math.max(tEnd, Math.min(tStart + 0.95, nextRawStart - minGapSec)));
+            }
+            if (tEnd - tStart < 0.25) continue;
 
             if (compSegs.length > 0) {
                 var prev = compSegs[compSegs.length - 1];
                 if (tStart < prev.tEnd + minGapSec) {
                     var prevIsPrio = (prev.kind === "typing" || prev.kind === "scroll");
-                    var curIsPrio = (cl.kind === "typing" || cl.kind === "scroll");
-                    if (curIsPrio && !prevIsPrio) {
-                        // Priority window trims preceding base segment cleanly
+                    if (isPrio && !prevIsPrio) {
                         prev.tEnd = tStart - minGapSec;
-                        if (prev.tEnd - prev.tStart < 0.20) {
+                        if (prev.tEnd - prev.tStart < 0.25) {
                             compSegs.pop();
                         }
-                    } else if (prevIsPrio && !curIsPrio) {
-                        // Preceding priority window delays following base segment cleanly
+                    } else if (prevIsPrio && !isPrio) {
                         tStart = prev.tEnd + minGapSec;
-                        if (tEnd - tStart < 0.20) continue;
-                    } else if (!prevIsPrio && !curIsPrio) {
-                        // Two adjacent base segments merge cleanly
+                        if (tEnd - tStart < 0.25) continue;
+                    } else if (!prevIsPrio && !isPrio) {
                         prev.tEnd = Math.max(prev.tEnd, tEnd);
+                        if (cl.points && cl.points.length > 0) {
+                            for (var mp = 0; mp < cl.points.length; mp++) {
+                                prev.points.push(cl.points[mp]);
+                            }
+                        }
                         continue;
                     } else {
-                        // Two adjacent priority windows: trim start of second cleanly
                         tStart = prev.tEnd + minGapSec;
-                        if (tEnd - tStart < 0.20) continue;
+                        if (tEnd - tStart < 0.25) continue;
                     }
                 }
             }
@@ -1357,75 +1451,149 @@
             });
         }
 
-        var easeInOut = new KeyframeEase(0, 84.0);
+        if (compSegs.length === 0) return;
 
-        for (var s = 0; s < compSegs.length; s++) {
-            var seg = compSegs[s];
-            var tStart = seg.tStart;
-            var tEnd = seg.tEnd;
-            var span = tEnd - tStart;
-            if (span < 0.20) continue;
+        // Group adjacent segments into continuous zoomed runs when gap < 1.50s (avoids zoom-out/zoom-in bounce)
+        var runs = [];
+        var curRun = [compSegs[0]];
+        for (var r = 1; r < compSegs.length; r++) {
+            var prevS = compSegs[r - 1];
+            var curS = compSegs[r];
+            if ((curS.tStart - prevS.tEnd) < 1.50) {
+                curRun.push(curS);
+            } else {
+                runs.push(curRun);
+                curRun = [curS];
+            }
+        }
+        runs.push(curRun);
 
-            // main.jsx uses 0.95s smooth transition for base auto-zoom; crisp 0.65s for typing/scroll priority windows
-            var baseTrans = (seg.kind === "base") ? 0.95 : 0.65;
-            var transIn = Math.min(baseTrans, span * 0.35);
-            var transOut = Math.min(baseTrans * 0.85, span * 0.35);
-            var tInEnd = tStart + transIn;
-            var tOutStart = tEnd - transOut;
+        var targetZoomPct = targetZoomScale * 100.0;
+        var zKeyRoles = []; // Track per-key ease roles so holds stay flat & transitions glide smoothly
+
+        for (var ri = 0; ri < runs.length; ri++) {
+            var run = runs[ri];
+            var firstSeg = run[0];
+            var lastSeg = run[run.length - 1];
+            var runSpan = lastSeg.tEnd - firstSeg.tStart;
+            if (runSpan < 0.25) continue;
+
+            var baseIn = (firstSeg.kind === "base") ? 0.85 : 0.65;
+            var baseOut = (lastSeg.kind === "base") ? 0.90 : 0.72;
+            var transIn = Math.min(baseIn, runSpan * 0.40);
+            var transOut = Math.min(baseOut, runSpan * 0.40);
+            var tInEnd = firstSeg.tStart + transIn;
+            var tOutStart = lastSeg.tEnd - transOut;
             if (tOutStart <= tInEnd + 0.02) {
-                var mid = (tStart + tEnd) * 0.5;
-                tInEnd = mid - 0.01;
-                tOutStart = mid + 0.01;
+                var midT = (firstSeg.tStart + lastSeg.tEnd) * 0.5;
+                tInEnd = midT - 0.01;
+                tOutStart = midT + 0.01;
             }
 
-            var startFocus = [seg.cx * footageW, seg.cy * footageH];
-            var endFocus = startFocus;
+            var runStartFocus = [firstSeg.cx * footageW, firstSeg.cy * footageH];
+            if (firstSeg.points && firstSeg.points.length > 0) {
+                runStartFocus = [firstSeg.points[0].cx * footageW, firstSeg.points[0].cy * footageH];
+            }
 
-            // Zoom In (100% -> targetZoom, never stacked or multiplied!)
-            zProp.setValueAtTime(tStart, 100);
-            pProp.setValueAtTime(tStart, startFocus);
+            // Zoom In
+            zProp.setValueAtTime(firstSeg.tStart, 100);
+            zKeyRoles.push("depart-zoom");
+            pProp.setValueAtTime(firstSeg.tStart, runStartFocus);
 
-            zProp.setValueAtTime(tInEnd, targetZoomScale * 100);
-            pProp.setValueAtTime(tInEnd, startFocus);
+            zProp.setValueAtTime(tInEnd, targetZoomPct);
+            zKeyRoles.push("arrive-hold");
+            pProp.setValueAtTime(tInEnd, runStartFocus);
 
-            // Typing Camera Pan & Follow inside the zoomed hold window
-            if (seg.kind === "typing" && seg.points && seg.points.length > 1) {
-                var lastPtTime = tInEnd;
-                for (var ptI = 0; ptI < seg.points.length; ptI++) {
-                    var ptCompSec = activeTimeMapFn(seg.points[ptI].timeMs / 1000.0).compSec;
-                    if (ptCompSec > lastPtTime + 0.12 && ptCompSec < tOutStart - 0.08) {
-                        var followPt = [seg.points[ptI].cx * footageW, seg.points[ptI].cy * footageH];
-                        pProp.setValueAtTime(ptCompSec, followPt);
-                        endFocus = followPt;
-                        lastPtTime = ptCompSec;
+            var activeFocus = runStartFocus;
+            var lastFocusTime = tInEnd;
+
+            for (var si = 0; si < run.length; si++) {
+                var seg = run[si];
+                var segAnchorFocus = (seg.points && seg.points.length > 0)
+                    ? [seg.points[0].cx * footageW, seg.points[0].cy * footageH]
+                    : [seg.cx * footageW, seg.cy * footageH];
+
+                if (si > 0) {
+                    var panDist = Math.sqrt(Math.pow(segAnchorFocus[0] - activeFocus[0], 2) + Math.pow(segAnchorFocus[1] - activeFocus[1], 2));
+                    var panTime = Math.min(tOutStart - 0.06, Math.max(lastFocusTime + 0.25, seg.tStart + 0.35));
+                    if (panDist >= 12.0 && panTime > lastFocusTime + 0.08 && panTime < tOutStart - 0.02) {
+                        pProp.setValueAtTime(panTime, segAnchorFocus);
+                        activeFocus = segAnchorFocus;
+                        lastFocusTime = panTime;
+                    }
+                }
+
+                // Follow internal waypoints (typing caret direction, scroll cursor motion, or multi-click cluster)
+                if (seg.points && seg.points.length > 1) {
+                    var lastHandledIdx = 0;
+                    for (var ptI = 1; ptI < seg.points.length; ptI++) {
+                        var ptCompSec = activeTimeMapFn(seg.points[ptI].timeMs / 1000.0).compSec;
+                        if (ptCompSec > lastFocusTime + 0.20 && ptCompSec < tOutStart - 0.04) {
+                            var followPt = [seg.points[ptI].cx * footageW, seg.points[ptI].cy * footageH];
+                            var stepDist = Math.sqrt(Math.pow(followPt[0] - activeFocus[0], 2) + Math.pow(followPt[1] - activeFocus[1], 2));
+                            if (stepDist >= 12.0) {
+                                pProp.setValueAtTime(ptCompSec, followPt);
+                                activeFocus = followPt;
+                                lastFocusTime = ptCompSec;
+                                lastHandledIdx = ptI;
+                            }
+                        }
+                    }
+                    // Ensure typing/scroll follow finishes smoothly on the final caret/pointer target
+                    var tailPtRaw = seg.points[seg.points.length - 1];
+                    if (lastHandledIdx < seg.points.length - 1 && (tOutStart - 0.05) > lastFocusTime + 0.14) {
+                        var tailFocus = [tailPtRaw.cx * footageW, tailPtRaw.cy * footageH];
+                        var tailDist = Math.sqrt(Math.pow(tailFocus[0] - activeFocus[0], 2) + Math.pow(tailFocus[1] - activeFocus[1], 2));
+                        if (tailDist >= 12.0) {
+                            pProp.setValueAtTime(tOutStart - 0.05, tailFocus);
+                            activeFocus = tailFocus;
+                            lastFocusTime = tOutStart - 0.05;
+                        }
                     }
                 }
             }
 
-            // Guaranteed Zoom-Out Recovery (targetZoom -> 100%)
-            zProp.setValueAtTime(tOutStart, targetZoomScale * 100);
-            pProp.setValueAtTime(tOutStart, endFocus);
+            // Guaranteed Zoom-Out Recovery
+            zProp.setValueAtTime(tOutStart, targetZoomPct);
+            zKeyRoles.push("depart-zoom");
+            pProp.setValueAtTime(tOutStart, activeFocus);
 
-            zProp.setValueAtTime(tEnd, 100);
-            pProp.setValueAtTime(tEnd, endFocus);
+            zProp.setValueAtTime(lastSeg.tEnd, 100);
+            zKeyRoles.push("arrive-hold");
+            pProp.setValueAtTime(lastSeg.tEnd, activeFocus);
         }
 
-        // Guaranteed final recovery anchor at comp end
-        if (compSegs.length > 0 && compSegs[compSegs.length - 1].tEnd < compDuration - 0.05) {
-            zProp.setValueAtTime(compDuration, 100);
-            pProp.setValueAtTime(compDuration, centerPt);
+        if (runs.length > 0) {
+            var finalEnd = runs[runs.length - 1][runs[runs.length - 1].length - 1].tEnd;
+            if (finalEnd < compDuration - 0.05) {
+                zProp.setValueAtTime(compDuration, 100);
+                zKeyRoles.push("flat");
+                pProp.setValueAtTime(compDuration, centerPt);
+            }
         }
 
+        // Apply smooth asymmetric easing on Zoom Scale (gentle departure, silky deceleration, flat plateaus)
+        var easeDepart = new KeyframeEase(0, 36.0);
+        var easeArrive = new KeyframeEase(0, 74.0);
+        var easeFlat = new KeyframeEase(0, 16.6);
         for (var zk = 1; zk <= zProp.numKeys; zk++) {
-            SafeProp.setTemporalEase(zProp, zk, easeInOut, easeInOut);
+            var role = (zk >= 2 && (zk - 2) < zKeyRoles.length) ? zKeyRoles[zk - 2] : "flat";
+            if (role === "depart-zoom") {
+                SafeProp.setTemporalEase(zProp, zk, easeFlat, easeDepart);
+            } else if (role === "arrive-hold") {
+                SafeProp.setTemporalEase(zProp, zk, easeArrive, easeFlat);
+            } else {
+                SafeProp.setTemporalEase(zProp, zk, easeFlat, easeFlat);
+            }
         }
+
+        // Apply smooth temporal Bezier ease on Camera Focus while preserving straight-line spatial tangents
+        var focusInEase = new KeyframeEase(0, 72.0);
+        var focusOutEase = new KeyframeEase(0, 42.0);
         for (var pk = 1; pk <= pProp.numKeys; pk++) {
-            SafeProp.setTemporalEase(pProp, pk, easeInOut, easeInOut);
-            try {
-                pProp.setSpatialContinuousAtKey(pk, false);
-                pProp.setSpatialAutoBezierAtKey(pk, false);
-                pProp.setInterpolationTypeAtKey(pk, KeyframeInterpolationType.LINEAR);
-            } catch (e) {}
+            try { pProp.setInterpolationTypeAtKey(pk, KeyframeInterpolationType.BEZIER); } catch (eBez) {}
+            SafeProp.setTemporalEase(pProp, pk, focusInEase, focusOutEase);
+            setLinearSpatialOnly(pProp, pk);
         }
     }
 
@@ -1695,7 +1863,10 @@
                 "var fW = " + footageW + ";\n" +
                 "var fH = " + footageH + ";\n" +
                 "var centerPt = [fW / 2, fH / 2];\n" +
-                "var progress = Math.max(0.0, Math.min(1.0, (z - 100.0) / " + maxZoomDeltaVal.toFixed(1) + "));\n" +
+                "var zMax = 100.0 + " + maxZoomDeltaVal.toFixed(1) + ";\n" +
+                "var zClamped = Math.max(100.0, Math.min(zMax, z));\n" +
+                "var denom = 1.0 - (100.0 / zMax);\n" +
+                "var progress = (z <= 100.01 || denom <= 0.0001) ? 0.0 : Math.max(0.0, Math.min(1.0, (1.0 - (100.0 / zClamped)) / denom));\n" +
                 "var targetFocus = [centerPt[0] + (focus[0] - centerPt[0]) * progress, centerPt[1] + (focus[1] - centerPt[1]) * progress];\n" +
                 "[stageCenterX - targetFocus[0] * curScale, stageCenterY - targetFocus[1] * curScale];";
 
@@ -1765,6 +1936,7 @@
                     }
                     trProp.setValueAtTime(0, 0);
 
+                    var lastMappedEnd = 0;
                     for (var ty = 0; ty < telemetryAnalysis.speedupIntervals.length; ty++) {
                         var tSeg = telemetryAnalysis.speedupIntervals[ty];
                         var rawStartSec = Math.max(0, Math.min(duration, tSeg.startMs / 1000.0));
@@ -1772,9 +1944,14 @@
                         var mappedStart = telemetryAnalysis.timeMapFn(rawStartSec).compSec;
                         var mappedEnd = telemetryAnalysis.timeMapFn(rawEndSec).compSec;
                         if (mappedStart > 0.001) trProp.setValueAtTime(mappedStart, rawStartSec);
-                        if (mappedEnd > mappedStart + 0.001) trProp.setValueAtTime(mappedEnd, rawEndSec);
+                        if (mappedEnd > mappedStart + 0.001) {
+                            trProp.setValueAtTime(mappedEnd, rawEndSec);
+                            lastMappedEnd = mappedEnd;
+                        }
                     }
-                    trProp.setValueAtTime(plannedCompDuration, Math.max(0, duration - frameDurSec * 0.5));
+                    if (lastMappedEnd < plannedCompDuration - 0.002) {
+                        trProp.setValueAtTime(plannedCompDuration, Math.max(0, duration - frameDurSec * 0.5));
+                    }
 
                     for (var trk = 1; trk <= trProp.numKeys; trk++) {
                         try { trProp.setInterpolationTypeAtKey(trk, KeyframeInterpolationType.LINEAR); } catch (eLin) {}
@@ -1911,28 +2088,60 @@
                 var insetX = (halfSpanX * 2) * deadbandRatio;
                 var insetY = (halfSpanY * 2) * deadbandRatio;
 
-                controller.effect("Zoom Scale")("Slider").setValue(targetZoomScale * 100);
+                var contZProp = controller.effect("Zoom Scale")("Slider");
+                var contPProp = controller.effect("Camera Focus")("Point");
+                var rampDur = Math.min(0.75, compDuration * 0.22);
+                if (compDuration > 1.0 && targetZoomScale > 1.01) {
+                    contZProp.setValueAtTime(0, 100);
+                    contZProp.setValueAtTime(rampDur, targetZoomScale * 100);
+                    contZProp.setValueAtTime(Math.max(rampDur + 0.05, compDuration - rampDur), targetZoomScale * 100);
+                    contZProp.setValueAtTime(compDuration, 100);
+                    var cDep = new KeyframeEase(0, 36.0);
+                    var cArr = new KeyframeEase(0, 74.0);
+                    var cFlat = new KeyframeEase(0, 16.6);
+                    SafeProp.setTemporalEase(contZProp, 1, cFlat, cDep);
+                    SafeProp.setTemporalEase(contZProp, 2, cArr, cFlat);
+                    SafeProp.setTemporalEase(contZProp, 3, cFlat, cDep);
+                    SafeProp.setTemporalEase(contZProp, 4, cArr, cFlat);
+                } else {
+                    contZProp.setValue(targetZoomScale * 100);
+                }
 
                 for (var kIdx = 0; kIdx < finalKeys.length; kIdx++) {
                     var kPoint = finalKeys[kIdx];
                     var ptX = kPoint.cx * footageW;
                     var ptY = kPoint.cy * footageH;
 
-                    // During typing with Typing Auto-Zoom & Follow enabled, pull focus directly to typing location
-                    var inTypingFollow = false;
+                    // During typing with Typing Auto-Zoom & Follow enabled, smoothly follow caret (typingX/Y) or text anchor
+                    var inPriorityFollow = false;
                     if (enableTypingZoom && telemetryAnalysis.typingIntervals.length > 0) {
                         for (var tf = 0; tf < telemetryAnalysis.typingIntervals.length; tf++) {
                             var tiSeg = telemetryAnalysis.typingIntervals[tf];
                             if (kPoint.timeMs >= tiSeg.startMs && kPoint.timeMs <= tiSeg.endMs) {
-                                currentFocusX = ptX;
-                                currentFocusY = ptY;
-                                inTypingFollow = true;
+                                var caretPos = (tiSeg.points && tiSeg.points.length > 0)
+                                    ? interpolateCursorPosition(tiSeg.points, kPoint.timeMs)
+                                    : { cx: tiSeg.cx, cy: tiSeg.cy };
+                                currentFocusX += (caretPos.cx * footageW - currentFocusX) * 0.25;
+                                currentFocusY += (caretPos.cy * footageH - currentFocusY) * 0.25;
+                                inPriorityFollow = true;
                                 break;
                             }
                         }
                     }
 
-                    if (!inTypingFollow) {
+                    if (!inPriorityFollow && enableScrollZoom && telemetryAnalysis.scrollIntervals.length > 0) {
+                        for (var sf = 0; sf < telemetryAnalysis.scrollIntervals.length; sf++) {
+                            var scSeg = telemetryAnalysis.scrollIntervals[sf];
+                            if (kPoint.timeMs >= scSeg.startMs && kPoint.timeMs <= scSeg.endMs) {
+                                currentFocusX += (ptX - currentFocusX) * 0.22;
+                                currentFocusY += (ptY - currentFocusY) * 0.22;
+                                inPriorityFollow = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!inPriorityFollow) {
                         var safeL = currentFocusX - halfSpanX + insetX;
                         var safeR = currentFocusX + halfSpanX - insetX;
                         var safeT = currentFocusY - halfSpanY + insetY;
@@ -1946,19 +2155,15 @@
 
                     currentFocusX = Math.max(halfSpanX, Math.min(footageW - halfSpanX, currentFocusX));
                     currentFocusY = Math.max(halfSpanY, Math.min(footageH - halfSpanY, currentFocusY));
-                    controller.effect("Camera Focus")("Point").setValueAtTime(kPoint.timeSec, [currentFocusX, currentFocusY]);
+                    contPProp.setValueAtTime(kPoint.timeSec, [currentFocusX, currentFocusY]);
                 }
 
-                var easeOut = new KeyframeEase(0, 16.0);
-                var easeIn = new KeyframeEase(0, 85.0);
-                var contPProp = controller.effect("Camera Focus")("Point");
+                var easeOut = new KeyframeEase(0, 35.0);
+                var easeIn = new KeyframeEase(0, 65.0);
                 for (var kp = 1; kp <= contPProp.numKeys; kp++) {
+                    try { contPProp.setInterpolationTypeAtKey(kp, KeyframeInterpolationType.BEZIER); } catch (eBez2) {}
                     SafeProp.setTemporalEase(contPProp, kp, easeIn, easeOut);
-                    try {
-                        contPProp.setSpatialContinuousAtKey(kp, false);
-                        contPProp.setSpatialAutoBezierAtKey(kp, false);
-                        contPProp.setInterpolationTypeAtKey(kp, KeyframeInterpolationType.LINEAR);
-                    } catch (e) {}
+                    setLinearSpatialOnly(contPProp, kp);
                 }
             } else {
                 // Static mode: stays 100% unless additive Typing/Scroll Auto-Zoom is explicitly enabled
@@ -2295,8 +2500,32 @@
     }
 
     // =========================================================================
-    // Helper: Draw Rounded Rectangle Path in ScriptUI Graphics (AE 2020+ Safe)
+    // Helper: Draw Rounded Rectangle Path & Vertically Centered Text (AE 2020+)
     // =========================================================================
+    function computeCenteredTextPosition(metrics, boxX, boxY, boxW, boxH, hAlign, isMacOs) {
+        var tw = (metrics && metrics[0] !== undefined) ? metrics[0] : 0;
+        var th = (metrics && metrics[1] !== undefined) ? metrics[1] : 14;
+        var tx;
+        if (hAlign === "left") {
+            tx = Math.round(boxX);
+        } else if (hAlign === "right") {
+            tx = Math.max(boxX, Math.round(boxX + boxW - tw));
+        } else {
+            tx = Math.max(boxX + 2, Math.round(boxX + (boxW - tw) * 0.5));
+        }
+        // Windows AE ScriptUI measureString height includes top leading above cap height
+        var inkCenterRatio = isMacOs ? 0.54 : 0.70;
+        var ty = Math.round(boxY + (boxH * 0.5) - (th * inkCenterRatio));
+        return [tx, ty];
+    }
+
+    function drawCenteredText(g, text, pen, boxX, boxY, boxW, boxH, font, hAlign) {
+        var m = g.measureString(text, font);
+        var isMac = (typeof $.os !== "undefined" && String($.os).indexOf("Mac") >= 0);
+        var pos = computeCenteredTextPosition(m, boxX, boxY, boxW, boxH, hAlign, isMac);
+        g.drawString(text, pen, pos[0], pos[1], font);
+    }
+
     function drawRoundedRectPath(g, x, y, w, h, r) {
         var rad = Math.max(0, Math.min(r, Math.min(w, h) / 2));
         g.newPath();
@@ -2366,6 +2595,10 @@
         var optTypingZoom = getBoolPref("enableTypingZoom", true);
         var optScrollSpeedup = getBoolPref("enableScrollSpeedup", true);
         var optScrollZoom = getBoolPref("enableScrollZoom", true);
+        var optAutoStates = getBoolPref("enableAutoStates", true);
+        var optVelocitySway = getBoolPref("enableVelocitySway", true);
+        var optClickBounce = getBoolPref("enableClickBounce", true);
+        var optMotionBlur = getBoolPref("enableMotionBlur", true);
 
         var selectedVideoFile = null;
         var selectedJsonFile = null;
@@ -2499,9 +2732,7 @@
                     g.fillPath(swBrush);
 
                     var summaryStr = "Preview: " + wpMeta.label + " | " + (currentZoomMode === "static" ? "Static" : (currentZoomScale.toFixed(2) + "x")) + " | " + currentCornerRadius + "px";
-                    var sm = g.measureString(summaryStr, activeFont);
-                    var smY = Math.max(2, Math.round((h - sm[1]) / 2));
-                    g.drawString(summaryStr, g.newPen(g.PenType.SOLID_COLOR, [0.92, 0.94, 0.98, 1.0], 1), 36, smY, activeFont);
+                    drawCenteredText(g, summaryStr, g.newPen(g.PenType.SOLID_COLOR, [0.92, 0.94, 0.98, 1.0], 1), 36, 0, Math.max(40, w - 42), h, activeFont, "left");
                     return;
                 }
 
@@ -2651,8 +2882,8 @@
 
                 // 5. Cleanly Aligned Top Preview Header Pills (Never Overlap or Clip!)
                 var pillY = 5;
-                var pillH = 18;
-                var hudBg = g.newBrush(g.BrushType.SOLID_COLOR, [0.04, 0.05, 0.08, 0.72]);
+                var pillH = 20;
+                var hudBg = g.newBrush(g.BrushType.SOLID_COLOR, [0.04, 0.05, 0.08, 0.76]);
 
                 var zBadgeStr = (currentZoomMode === "static") ? "1.00x Static" : (currentZoomScale.toFixed(2) + "x " + (currentZoomMode === "continuous" ? "Follow" : "Auto"));
                 var zm = g.measureString(zBadgeStr, activeFont);
@@ -2671,14 +2902,11 @@
 
                 drawRoundedRectPath(g, 6, pillY, lBoxW, pillH, 4);
                 g.fillPath(hudBg);
-                var lTextY = pillY + Math.max(1, Math.round((pillH - lm[1]) / 2));
-                g.drawString(leftLabel, g.newPen(g.PenType.SOLID_COLOR, [0.95, 0.96, 1.0, 1.0], 1), 13, lTextY, activeFont);
+                drawCenteredText(g, leftLabel, g.newPen(g.PenType.SOLID_COLOR, [0.95, 0.96, 1.0, 1.0], 1), 6, pillY, lBoxW, pillH, activeFont, "center");
 
                 drawRoundedRectPath(g, zBoxX, pillY, zBoxW, pillH, 4);
                 g.fillPath(hudBg);
-                var zTextX = zBoxX + Math.max(4, Math.round((zBoxW - zm[0]) / 2));
-                var zTextY = pillY + Math.max(1, Math.round((pillH - zm[1]) / 2));
-                g.drawString(zBadgeStr, g.newPen(g.PenType.SOLID_COLOR, [0.42, 0.72, 1.0, 1.0], 1), zTextX, zTextY, activeFont);
+                drawCenteredText(g, zBadgeStr, g.newPen(g.PenType.SOLID_COLOR, [0.42, 0.72, 1.0, 1.0], 1), zBoxX, pillY, zBoxW, pillH, activeFont, "center");
 
                 g.rectPath(0, 0, w - 1, h - 1);
                 g.strokePath(g.newPen(g.PenType.SOLID_COLOR, [1.0, 1.0, 1.0, 0.16], 1));
@@ -2722,10 +2950,7 @@
                     g.strokePath(g.newPen(g.PenType.SOLID_COLOR, borderCol, 1));
 
                     var fnt = (isAct ? tabFontBold : tabFontReg) || g.font;
-                    var m = g.measureString(this._label, fnt);
-                    var tx = Math.max(2, Math.round((w - m[0]) / 2));
-                    var ty = Math.max(2, Math.round((h - m[1]) / 2));
-                    g.drawString(this._label, g.newPen(g.PenType.SOLID_COLOR, txtCol, 1), tx, ty, fnt);
+                    drawCenteredText(g, this._label, g.newPen(g.PenType.SOLID_COLOR, txtCol, 1), 0, 0, w, h, fnt, "center");
                 } catch (ePill) {}
             };
             btn.onClick = function () {
@@ -2912,6 +3137,18 @@
         radSilky.value = (currentMotionFeel === "silky");
         radRaw.value = (currentMotionFeel === "raw");
 
+        function onMotionFeelChanged() {
+            if (radSnappy.value) currentMotionFeel = "snappy";
+            else if (radSilky.value) currentMotionFeel = "silky";
+            else if (radRaw.value) currentMotionFeel = "raw";
+            else currentMotionFeel = "natural";
+            savePref("selectedMotionFeel", currentMotionFeel);
+        }
+        radNatural.onClick = onMotionFeelChanged;
+        radSnappy.onClick = onMotionFeelChanged;
+        radSilky.onClick = onMotionFeelChanged;
+        radRaw.onClick = onMotionFeelChanged;
+
         // Independent 4-Toggle Smart Automation Card (Typing & Scroll)
         var autoCard = tabSetup.add("panel", undefined, undefined, { borderStyle: "gray" });
         autoCard.orientation = "column";
@@ -2965,13 +3202,29 @@
         accBody.maximumSize.height = 0;
 
         var chkAutoStates = accBody.add("checkbox", undefined, "Auto Cursor States (I-beam, pointer, hand)");
-        chkAutoStates.value = true;
+        chkAutoStates.value = optAutoStates;
+        chkAutoStates.onClick = function () {
+            optAutoStates = chkAutoStates.value;
+            savePref("enableAutoStates", optAutoStates);
+        };
         var chkVelocitySway = accBody.add("checkbox", undefined, "Velocity Tilt Sway (Dynamic cursor rotation)");
-        chkVelocitySway.value = true;
+        chkVelocitySway.value = optVelocitySway;
+        chkVelocitySway.onClick = function () {
+            optVelocitySway = chkVelocitySway.value;
+            savePref("enableVelocitySway", optVelocitySway);
+        };
         var chkClickBounce = accBody.add("checkbox", undefined, "Click Bounce (84% press compression)");
-        chkClickBounce.value = true;
+        chkClickBounce.value = optClickBounce;
+        chkClickBounce.onClick = function () {
+            optClickBounce = chkClickBounce.value;
+            savePref("enableClickBounce", optClickBounce);
+        };
         var chkMotionBlur = accBody.add("checkbox", undefined, "Motion Blur (AE composition shutter)");
-        chkMotionBlur.value = true;
+        chkMotionBlur.value = optMotionBlur;
+        chkMotionBlur.onClick = function () {
+            optMotionBlur = chkMotionBlur.value;
+            savePref("enableMotionBlur", optMotionBlur);
+        };
 
         var syncOffRow = accBody.add("group");
         syncOffRow.orientation = "row";
@@ -3249,10 +3502,149 @@
         // =====================================================================
         // FULL-RESPONSIVENESS PIXEL-EXACT LAYOUT ENGINE (EVERY WIDTH & HEIGHT)
         // =====================================================================
+        function setCtrlBoxWidth(ctrl, w, defaultH) {
+            if (!ctrl) return;
+            try {
+                var h = defaultH;
+                if (h === undefined) {
+                    if (ctrl.preferredSize && ctrl.preferredSize[1] > 0) h = ctrl.preferredSize[1];
+                    else if (ctrl.preferredSize && ctrl.preferredSize.height > 0) h = ctrl.preferredSize.height;
+                    else h = 22;
+                }
+                ctrl.preferredSize = [w, h];
+                if (typeof ctrl.preferredSize === "object") {
+                    ctrl.preferredSize.width = w;
+                    ctrl.preferredSize.height = h;
+                }
+            } catch (e) {}
+        }
+
+        function setRowEqualButtons(row, btns, totalW, gap, btnH) {
+            setCtrlBoxWidth(row, totalW, btnH);
+            var n = btns.length;
+            if (n <= 0) return;
+            var eachW = Math.max(36, Math.floor((totalW - gap * (n - 1)) / n));
+            var used = 0;
+            for (var i = 0; i < n; i++) {
+                var bw = (i === n - 1) ? Math.max(36, totalW - used) : eachW;
+                setCtrlBoxWidth(btns[i], bw, btnH);
+                used += bw + gap;
+            }
+        }
+
+        function layoutSectionControls(grp, targetW) {
+            var safeW = Math.max(120, targetW);
+            var cardInnerW = Math.max(100, safeW - 18);
+            var accInnerW = Math.max(96, safeW - 12);
+
+            if (grp === tabSetup) {
+                setCtrlBoxWidth(srcCard, safeW, undefined);
+                setCtrlBoxWidth(srcTitle, cardInnerW, 16);
+                setCtrlBoxWidth(vidRow, cardInnerW, 24);
+                var brW = (cardInnerW < 185) ? 54 : 68;
+                setCtrlBoxWidth(btnBrowseVid, brW, 24);
+                setCtrlBoxWidth(videoPathInput, Math.max(40, cardInnerW - brW - 6), 24);
+
+                setCtrlBoxWidth(syncBadgeRow, cardInnerW, 20);
+                var relW = (cardInnerW < 185) ? 46 : 52;
+                setCtrlBoxWidth(btnRelinkJson, relW, 20);
+                setCtrlBoxWidth(syncText, Math.max(40, cardInnerW - relW - 6), 16);
+
+                setCtrlBoxWidth(zoomModeCard, safeW, undefined);
+                setCtrlBoxWidth(zTitle, safeW, 16);
+                setRowEqualButtons(zoomRadioRow, [radAutoZoom, radFollow, radStatic], safeW, 6, 20);
+
+                setCtrlBoxWidth(zDepthRow, safeW, 20);
+                var zdLblW = (safeW < 210) ? 62 : 74;
+                setCtrlBoxWidth(zDepthLbl, zdLblW, 18);
+                setCtrlBoxWidth(zDepthValTxt, 40, 18);
+                setCtrlBoxWidth(zDepthSlider, Math.max(40, safeW - zdLblW - 40 - 12), 18);
+
+                setCtrlBoxWidth(feelGrp, safeW, undefined);
+                setCtrlBoxWidth(feelTitle, safeW, 16);
+                setRowEqualButtons(feelRadioRow, [radNatural, radSnappy, radSilky, radRaw], safeW, 4, 20);
+
+                setCtrlBoxWidth(autoCard, safeW, undefined);
+                setCtrlBoxWidth(autoTitle, cardInnerW, 16);
+                setCtrlBoxWidth(chkTypingSpeedup, cardInnerW, 18);
+                setCtrlBoxWidth(chkTypingZoom, cardInnerW, 18);
+                setCtrlBoxWidth(chkScrollSpeedup, cardInnerW, 18);
+                setCtrlBoxWidth(chkScrollZoom, cardInnerW, 18);
+
+                setCtrlBoxWidth(accBtn, safeW, 24);
+                try {
+                    accBody.maximumSize = [safeW, accExpanded ? 1000 : 0];
+                } catch (eAcc) {}
+                setCtrlBoxWidth(accBody, safeW, accExpanded ? undefined : 0);
+                if (accExpanded) {
+                    setCtrlBoxWidth(chkAutoStates, accInnerW, 18);
+                    setCtrlBoxWidth(chkVelocitySway, accInnerW, 18);
+                    setCtrlBoxWidth(chkClickBounce, accInnerW, 18);
+                    setCtrlBoxWidth(chkMotionBlur, accInnerW, 18);
+                    setCtrlBoxWidth(syncOffRow, accInnerW, 20);
+                    setCtrlBoxWidth(syncOffLbl, 70, 18);
+                    setCtrlBoxWidth(syncOffVal, 44, 18);
+                    setCtrlBoxWidth(syncOffSlider, Math.max(40, accInnerW - 70 - 44 - 12), 18);
+                }
+            } else if (grp === tabCursor) {
+                setCtrlBoxWidth(cStyleLbl, safeW, 16);
+                setCtrlBoxWidth(cursorDropdown, safeW, 24);
+
+                setCtrlBoxWidth(cSizeRow, safeW, 20);
+                var csLblW = (safeW < 210) ? 62 : 74;
+                setCtrlBoxWidth(cSizeLbl, csLblW, 18);
+                setCtrlBoxWidth(cSizeValTxt, 40, 18);
+                setCtrlBoxWidth(cSizeSlider, Math.max(40, safeW - csLblW - 40 - 12), 18);
+
+                setCtrlBoxWidth(ripHeaderRow, safeW, 18);
+                var ripValW = 66;
+                setCtrlBoxWidth(ripLbl, Math.max(60, safeW - ripValW - 6), 18);
+                setCtrlBoxWidth(ripValLbl, ripValW, 18);
+                try { ripValLbl.justify = "right"; } catch (eRJ) {}
+
+                setRowEqualButtons(ripSwatchRow1, [btnRipCobalt, btnRipWhite, btnRipEmerald], safeW, 4, 24);
+                setRowEqualButtons(ripSwatchRow2, [btnRipAmber, btnRipOff], safeW, 4, 24);
+            } else if (grp === tabFrame) {
+                setCtrlBoxWidth(bgHeaderRow, safeW, 18);
+                var bgValW = Math.min(124, Math.max(76, Math.round(safeW * 0.38)));
+                setCtrlBoxWidth(bgSelectLbl, Math.max(60, safeW - bgValW - 6), 18);
+                setCtrlBoxWidth(bgActiveValLbl, bgValW, 18);
+                try { bgActiveValLbl.justify = "right"; } catch (eBJ) {}
+
+                setRowEqualButtons(tileRow1, [btnBgTahoe, btnBgMidnight, btnBgAzure], safeW, 4, 24);
+                setRowEqualButtons(tileRow2, [btnBgCherry, btnBgStudio, btnBgNone], safeW, 4, 24);
+
+                setCtrlBoxWidth(bgDropdown, safeW, 24);
+
+                var frLblW = (safeW < 210) ? 72 : 84;
+                var frValW = 38;
+                var frSldW = Math.max(40, safeW - frLblW - frValW - 12);
+
+                setCtrlBoxWidth(radRow, safeW, 20);
+                setCtrlBoxWidth(radLbl, frLblW, 18);
+                setCtrlBoxWidth(radSlider, frSldW, 18);
+                setCtrlBoxWidth(radValTxt, frValW, 18);
+
+                setCtrlBoxWidth(marginRow, safeW, 20);
+                setCtrlBoxWidth(marginLbl, frLblW, 18);
+                setCtrlBoxWidth(marginSlider, frSldW, 18);
+                setCtrlBoxWidth(marginValTxt, frValW, 18);
+
+                setCtrlBoxWidth(shRow, safeW, 20);
+                setCtrlBoxWidth(shLbl, frLblW, 18);
+                setCtrlBoxWidth(shSlider, frSldW, 18);
+                setCtrlBoxWidth(shValTxt, frValW, 18);
+            }
+        }
+
         function measureSectionHeight(grp, targetW, fallbackH) {
             try {
+                layoutSectionControls(grp, targetW);
+                try { grp.maximumSize = [targetW, 4000]; } catch (eM) {}
+                setCtrlBoxWidth(grp, targetW, fallbackH);
                 grp.bounds = [0, 0, targetW, fallbackH];
                 grp.layout.layout(true);
+                try { grp.layout.resize(); } catch (eR) {}
                 if (grp.preferredSize && grp.preferredSize[1] > 24) {
                     return grp.preferredSize[1] + 6;
                 }
@@ -3260,10 +3652,26 @@
             return fallbackH;
         }
 
+        function getWinDims() {
+            var w = (win.size && win.size[0] > 40) ? win.size[0] : (win.bounds ? (win.bounds[2] - win.bounds[0]) : 350);
+            var h = (win.size && win.size[1] > 40) ? win.size[1] : (win.bounds ? (win.bounds[3] - win.bounds[1]) : 650);
+            return [w, h];
+        }
+
+        function applySectionLayout(grp, x0, y0, targetW, targetH) {
+            layoutSectionControls(grp, targetW);
+            setCtrlBoxWidth(grp, targetW, targetH);
+            try { grp.size = [targetW, targetH]; } catch (eS) {}
+            grp.bounds = [x0, y0, x0 + targetW, y0 + targetH];
+            try { grp.layout.layout(true); } catch (eL) {}
+            try { grp.layout.resize(); } catch (eR) {}
+        }
+
         function applyScrollPosition() {
             var scrollY = vScrollBar.visible ? Math.round(vScrollBar.value) : 0;
             var vpW = scrollViewport.bounds ? (scrollViewport.bounds[2] - scrollViewport.bounds[0]) : 300;
-            var isWide = (win.size && win.size[0] >= 560);
+            var dims = getWinDims();
+            var isWide = (dims[0] >= 560);
 
             if (isWide) {
                 var gap = 10;
@@ -3273,28 +3681,25 @@
                 var hCursor = measureSectionHeight(tabCursor, rightW, 195);
                 var hFrame = measureSectionHeight(tabFrame, rightW, 240);
 
-                tabSetup.bounds = [0, -scrollY, leftW, hSetup - scrollY];
-                tabCursor.bounds = [leftW + gap, -scrollY, leftW + gap + rightW, hCursor - scrollY];
-                tabFrame.bounds = [leftW + gap, hCursor + 8 - scrollY, leftW + gap + rightW, hCursor + 8 + hFrame - scrollY];
+                applySectionLayout(tabSetup, 0, -scrollY, leftW, hSetup);
+                applySectionLayout(tabCursor, leftW + gap, -scrollY, rightW, hCursor);
+                applySectionLayout(tabFrame, leftW + gap, hCursor + 8 - scrollY, rightW, hFrame);
             } else {
                 var hS = measureSectionHeight(tabSetup, vpW, accExpanded ? 490 : 350);
                 var hC = measureSectionHeight(tabCursor, vpW, 195);
                 var hF = measureSectionHeight(tabFrame, vpW, 240);
 
-                tabSetup.bounds = [0, -scrollY, vpW, hS - scrollY];
-                tabCursor.bounds = [0, -scrollY, vpW, hC - scrollY];
-                tabFrame.bounds = [0, -scrollY, vpW, hF - scrollY];
+                applySectionLayout(tabSetup, 0, -scrollY, vpW, hS);
+                applySectionLayout(tabCursor, 0, -scrollY, vpW, hC);
+                applySectionLayout(tabFrame, 0, -scrollY, vpW, hF);
             }
-
-            try { tabSetup.layout.layout(true); } catch (e1) {}
-            try { tabCursor.layout.layout(true); } catch (e2) {}
-            try { tabFrame.layout.layout(true); } catch (e3) {}
         }
 
         function layoutResponsive() {
             try {
-                var winW = (win.size && win.size[0] > 40) ? win.size[0] : (win.bounds ? (win.bounds[2] - win.bounds[0]) : 350);
-                var winH = (win.size && win.size[1] > 40) ? win.size[1] : (win.bounds ? (win.bounds[3] - win.bounds[1]) : 650);
+                var dims = getWinDims();
+                var winW = dims[0];
+                var winH = dims[1];
                 var pad = (winW < 240) ? 6 : 10;
                 var innerW = Math.max(140, winW - pad * 2);
                 var isWide = (winW >= 560);
@@ -3485,47 +3890,57 @@
                 return;
             }
             if (updateActiveTraceMotionRig(compNow, gatherOptions())) {
-                statusTxt.text = "Rig Updated";
+                statusTxt.text = "Sliders Updated";
+                statusTxt.helpTip = "Updated Margin, Corner Radius, Shadow, Sway, and Sync Offset. Click Generate Rig to rebuild Typing/Scroll Time-Remap, Zoom, or Cursor Pack.";
             }
         };
 
         btnReset.onClick = function () {
             currentZoomMode = "auto-cluster";
             radAutoZoom.value = true; radFollow.value = false; radStatic.value = false;
+            savePref("selectedZoomMode", currentZoomMode);
             currentZoomScale = 1.80;
             zDepthSlider.value = 180; zDepthValTxt.text = "1.80x";
+            savePref("selectedZoomScale", "1.80");
 
             currentMotionFeel = "natural";
             radNatural.value = true; radSnappy.value = false; radSilky.value = false; radRaw.value = false;
+            savePref("selectedMotionFeel", currentMotionFeel);
 
             optTypingSpeedup = true; chkTypingSpeedup.value = true; savePref("enableTypingSpeedup", true);
             optTypingZoom = true; chkTypingZoom.value = true; savePref("enableTypingZoom", true);
             optScrollSpeedup = true; chkScrollSpeedup.value = true; savePref("enableScrollSpeedup", true);
             optScrollZoom = true; chkScrollZoom.value = true; savePref("enableScrollZoom", true);
 
-            chkAutoStates.value = true;
-            chkVelocitySway.value = true;
-            chkClickBounce.value = true;
-            chkMotionBlur.value = true;
+            optAutoStates = true; chkAutoStates.value = true; savePref("enableAutoStates", true);
+            optVelocitySway = true; chkVelocitySway.value = true; savePref("enableVelocitySway", true);
+            optClickBounce = true; chkClickBounce.value = true; savePref("enableClickBounce", true);
+            optMotionBlur = true; chkMotionBlur.value = true; savePref("enableMotionBlur", true);
             currentSyncOffsetMs = 0;
             syncOffSlider.value = 0; syncOffVal.text = "0ms";
+            savePref("selectedSyncOffsetMs", "0");
 
             currentCursorKey = "tahoe";
             cursorDropdown.selection = 0;
+            savePref("selectedCursorKey", currentCursorKey);
             currentCursorSize = 100;
             cSizeSlider.value = 100; cSizeValTxt.text = "100%";
+            savePref("selectedCursorSize", "100");
             setRippleColor("#2563EB");
 
             setBackdropKey("tahoe-light.jpg", false);
             currentCornerRadius = 20; radSlider.value = 20; radValTxt.text = "20px";
+            savePref("selectedCornerRadius", "20");
             currentMargin = 12; marginSlider.value = 12; marginValTxt.text = "12%";
+            savePref("selectedMargin", "12");
             currentShadow = 65; shSlider.value = 65; shValTxt.text = "65%";
+            savePref("selectedShadow", "65");
 
             refreshPreviewAssets();
             redrawPreview();
         };
 
-        win.onResizing = win.onResize = function () {
+        win.onResizing = win.onResize = win.onShow = function () {
             layoutResponsive();
         };
 
@@ -3543,12 +3958,24 @@
         win._refs = {
             previewCanvas: previewCanvas,
             tabBar: tabBar,
+            tabButtons: tabButtons,
             bodyHost: bodyHost,
             scrollViewport: scrollViewport,
             vScrollBar: vScrollBar,
             tabSetup: tabSetup,
             tabCursor: tabCursor,
             tabFrame: tabFrame,
+            srcCard: srcCard,
+            autoCard: autoCard,
+            zDepthSlider: zDepthSlider,
+            cursorDropdown: cursorDropdown,
+            cSizeSlider: cSizeSlider,
+            tileRow1: tileRow1,
+            tileRow2: tileRow2,
+            bgDropdown: bgDropdown,
+            radSlider: radSlider,
+            marginSlider: marginSlider,
+            shSlider: shSlider,
             bottomBar: bottomBar
         };
 
@@ -3568,6 +3995,7 @@
     TM.buildUI = buildUI;
     TM.detectTelemetryInteractions = detectTelemetryInteractions;
     TM.buildRecordlyZoomClusters = buildRecordlyZoomClusters;
+    TM.computeCenteredTextPosition = computeCenteredTextPosition;
 
     try {
         if (typeof $.global !== "undefined") {

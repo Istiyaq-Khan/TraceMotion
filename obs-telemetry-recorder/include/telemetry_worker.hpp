@@ -57,12 +57,18 @@ public:
      */
     void OnLowLevelMouseHook(WPARAM wParam, const MSLLHOOKSTRUCT& info);
 
+    /**
+     * Internal callback invoked by Win32 low-level keyboard hook (privacy-safe: zero keycode logging).
+     */
+    void OnLowLevelKeyboardHook(WPARAM wParam, const KBDLLHOOKSTRUCT& info);
+
 private:
     void WorkerLoop();
     void InitializeCursorMap();
-    CursorVisualType QueryCurrentCursorType() const;
+    CursorVisualType QueryCurrentCursorType(bool allowDynamicInspect = true) const;
     CursorVisualType ClassifyDynamicCursor(HCURSOR hCursor) const;
-    void SamplePositionAndState(InteractionType interaction);
+    void SamplePositionAndState(InteractionType interaction, int32_t scrollDeltaY = 0, int32_t scrollDeltaX = 0, bool fromHook = false, bool activeTyping = false);
+    bool QueryFocusedCaretNormalized(void* pUiaRaw, float& outX, float& outY, uint64_t nowNs);
     void FlushJsonToFile();
 
     // Configuration and state
@@ -76,8 +82,22 @@ private:
     std::atomic<bool> isPaused_{false};
     std::atomic<DWORD> workerThreadId_{0};
 
-    // Low-level Windows Hook
+    // Low-level Windows Hooks
     HHOOK mouseHook_{nullptr};
+    HHOOK keyboardHook_{nullptr};
+    std::atomic<bool> mouseHookActive_{false};
+    std::atomic<uint8_t> hookButtonMask_{0};
+
+    // Privacy-safe typing & caret follow state (never stores keycodes or characters)
+    std::atomic<uint64_t> lastKeyEventNs_{0};
+    std::atomic<bool> pendingTypingEvent_{false};
+    uint64_t lastCaretQueryNs_{0};
+    bool hasLastCaretPos_{false};
+    float lastCaretX_{0.5f};
+    float lastCaretY_{0.5f};
+    bool hasLastTextAnchor_{false};
+    float lastTextAnchorX_{0.5f};
+    float lastTextAnchorY_{0.5f};
 
     // Pre-allocated ring buffer for zero runtime allocations
     static constexpr size_t INITIAL_RESERVE_SAMPLES = 60 * 60 * 60; // 1 hr @ 60 Hz

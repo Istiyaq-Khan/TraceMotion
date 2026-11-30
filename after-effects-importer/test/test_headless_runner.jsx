@@ -58,30 +58,31 @@
         log("✅ PASS: ScriptUI Canvas Panels created and laid out cleanly without customControl errors");
 
         // Test media construction
-        var vFile = new File("C:/Users/istiy/Videos/2026-11-03 18-25-30.mp4");
-        var jFile = new File("C:/Users/istiy/Videos/2026-11-03 18-25-30.mp4.cursor.json");
+        var vFile = new File("C:/Users/istiy/Videos/2026-11-29 23-08-04.mp4");
+        var jFile = new File("C:/Users/istiy/Videos/2026-11-29 23-08-04.mp4.cursor.json");
 
         if (vFile.exists && jFile.exists) {
             log("Building TraceMotion rig with real user recording...");
             var testComp = TraceMotion.buildRig(vFile, jFile, {
                 cursorStyle: "tahoe",
-                preferSvg: false,
-                cursorScalePct: 100.0,
-                dynamicCursorStates: true,
+                cursorScale: 100.0,
+                enableAutoStates: true,
                 swayAmount: 0.4,
-                createClickBounce: true,
-                clickEffect: "ripple",
-                clickEffectColor: "#2563EB",
-                clickEffectScale: 100.0,
+                enableClickBounce: true,
+                enableVelocitySway: true,
+                clickEffect: "#2563EB",
                 zoomMode: "auto-cluster",
                 zoomDepthScale: 1.80,
-                cursorSmoothing: 0.67,
-                motionPreset: "smooth",
+                motionFeel: "natural",
+                enableTypingSpeedup: true,
+                enableTypingZoom: true,
+                enableScrollSpeedup: true,
+                enableScrollZoom: true,
                 enableMotionBlur: false,
                 cornerRadius: 20.0,
                 shadowIntensity: 65.0,
                 canvasMargin: 12.0,
-                backgroundPreset: "tahoe-dawn",
+                wallpaper: "tahoe-light.jpg",
                 simplificationTolerance: 0.25,
                 silent: true
             });
