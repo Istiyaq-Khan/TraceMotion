@@ -11,13 +11,9 @@
 
 ---
 
-## 🎬 Demo (Made with TraceMotion)
+## 🎬 Demo
 
-*Recorded in **OBS Studio** and automatically animated in **Adobe After Effects** using TraceMotion (smart auto-zoom, spring cursor physics, click ripples, rounded window framing, and backdrop wallpaper).*
-
-<video src="demo/tracemotion-demo.mp4" controls autoplay loop muted playsinline width="100%"></video>
-
-> **Watch directly:** [demo/tracemotion-demo.mp4](demo/tracemotion-demo.mp4)
+![TraceMotion Demo](demo/tracemotion-demo.gif)
 
 ---
 
