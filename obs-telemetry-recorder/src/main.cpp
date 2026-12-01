@@ -558,7 +558,7 @@ void OnFrontendEvent(enum obs_frontend_event event, void* /*private_data*/) {
 extern "C" {
 
 MODULE_EXPORT bool obs_module_load(void) {
-    blog(LOG_INFO, "[TraceMotion] Loading TraceMotion OBS Studio Telemetry Plugin v1.0.0...");
+    blog(LOG_INFO, "[TraceMotion] Loading TraceMotion OBS Studio Telemetry Plugin v1.1.0...");
     obs_frontend_add_event_callback(OnFrontendEvent, nullptr);
     return true;
 }

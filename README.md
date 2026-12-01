@@ -15,6 +15,8 @@
 
 ![TraceMotion Demo](demo/tracemotion-demo.gif)
 
+> **Full 1080p video with audio:** [demo/tracemotion-demo.mp4](demo/tracemotion-demo.mp4)
+
 ---
 
 ## 🌟 Overview
@@ -69,7 +71,7 @@ Traditional screen recorders bake camera zooms and cursor effects directly into 
 4. Launch **OBS Studio**.
 5. Check `Help -> Log Files -> View Current Log` and confirm you see:
    ```text
-   [TraceMotion] Loading TraceMotion OBS Studio Telemetry Plugin v1.0.0...
+   [TraceMotion] Loading TraceMotion OBS Studio Telemetry Plugin v1.1.0...
    ```
 
 ---
