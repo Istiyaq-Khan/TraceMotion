@@ -1,0 +1,491 @@
+/**
+ * TraceMotion Module: Persistent Preferences, Asset Manifests & STT Model Registry
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+var PREF_SECTION = "TraceMotion_Preferences_v8";
+var LEGACY_PREF_SECTION = "TraceMotion_Preferences_v7";
+
+function savePref(key, value) {
+    try {
+        app.settings.saveSetting(PREF_SECTION, key, String(value));
+    } catch (e) {}
+}
+
+function getPref(key, defaultValue) {
+    try {
+        if (app.settings.haveSetting(PREF_SECTION, key)) {
+            return app.settings.getSetting(PREF_SECTION, key);
+        }
+        if (app.settings.haveSetting(LEGACY_PREF_SECTION, key)) {
+            return app.settings.getSetting(LEGACY_PREF_SECTION, key);
+        }
+    } catch (e) {}
+    return defaultValue;
+}
+
+function getBoolPref(key, defaultBool) {
+    var raw = getPref(key, defaultBool ? "true" : "false");
+    return String(raw) !== "false";
+}
+
+function getNumPref(key, defaultNum) {
+    var parsed = parseFloat(getPref(key, String(defaultNum)));
+    return isNaN(parsed) ? defaultNum : parsed;
+}
+
+// =========================================================================
+// Authentic Cursor Asset System (13 States) & Recordly Wallpapers (41)
+// =========================================================================
+var CURSOR_MANIFEST = {
+    tahoe: {
+        id: "tahoe", label: "macOS Tahoe (Default)", folder: "tahoe", sizeMultiplier: 1.0,
+        cursors: {
+            arrow: { filePng: "pointer-1__14-6.png", fileSvg: "pointer-1__14-6.svg", altPng: "pointer-1__34-24.png", altSvg: "pointer-1__34-24.svg", anchorX: 0.14, anchorY: 0.06, altAnchorX: 0.34, altAnchorY: 0.24 },
+            pointer: { filePng: "pointinghand-1__40-10.png", fileSvg: "pointinghand-1__40-10.svg", altPng: "pointinghand-1__39-26.png", altSvg: "pointinghand-1__39-26.svg", anchorX: 0.40, anchorY: 0.10, altAnchorX: 0.39, altAnchorY: 0.26 },
+            text: { filePng: "ibeam-1__50-44.png", fileSvg: "ibeam-1__50-44.svg", altPng: "ibeam-1__50-50.png", altSvg: "ibeam-1__50-50.svg", anchorX: 0.50, anchorY: 0.44, altAnchorX: 0.50, altAnchorY: 0.50 },
+            crosshair: { filePng: "crosshair-1__50-50.png", fileSvg: "crosshair-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "open-hand": { filePng: "openhand-1__55-57.png", fileSvg: "openhand-1__55-57.svg", altPng: "openhand-1__50-50.png", altSvg: "openhand-1__50-50.svg", anchorX: 0.55, anchorY: 0.57, altAnchorX: 0.50, altAnchorY: 0.50 },
+            "closed-hand": { filePng: "closedhand-1__50-46.png", fileSvg: "closedhand-1__50-46.svg", altPng: "closedhand-1__50-50.png", altSvg: "closedhand-1__50-50.svg", anchorX: 0.50, anchorY: 0.46, altAnchorX: 0.50, altAnchorY: 0.50 },
+            "resize-ew": { filePng: "resizeeastwest-1__50-50.png", fileSvg: "resizeeastwest-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "resize-ns": { filePng: "resizenorthsouth-1__50-49.png", fileSvg: "resizenorthsouth-1__50-49.svg", altPng: "resizenorthsouth-1__50-50.png", altSvg: "resizenorthsouth-1__50-50.svg", anchorX: 0.50, anchorY: 0.49, altAnchorX: 0.50, altAnchorY: 0.50 },
+            "resize-nwse": { filePng: "resizenorthwestsoutheast-1__51-46.png", fileSvg: "resizenorthwestsoutheast-1__51-46.svg", anchorX: 0.51, anchorY: 0.46 },
+            "resize-nesw": { filePng: "resizenortheastsouthwest-1__50-46.png", fileSvg: "resizenortheastsouthwest-1__50-46.svg", anchorX: 0.50, anchorY: 0.46 },
+            "not-allowed": { filePng: "notallowed-1__23-0.png", fileSvg: "notallowed-1__23-0.svg", anchorX: 0.23, anchorY: 0.00 },
+            wait: { filePng: "busybutclickable-1__23-0.png", fileSvg: "busybutclickable-1__23-0.svg", anchorX: 0.23, anchorY: 0.00 },
+            help: { filePng: "help-1__50-50.png", fileSvg: "help-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 }
+        }
+    },
+    macos: {
+        id: "macos", label: "macOS Classic", folder: "macos", sizeMultiplier: 1.714,
+        cursors: {
+            arrow: { filePng: "pointer-1__34-24.png", fileSvg: "pointer-1__34-24.svg", anchorX: 0.34, anchorY: 0.24 },
+            pointer: { filePng: "pointinghand-1__39-26.png", fileSvg: "pointinghand-1__39-26.svg", anchorX: 0.39, anchorY: 0.26 },
+            text: { filePng: "ibeamstroke-1__50-50.png", fileSvg: "ibeamstroke-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            crosshair: { filePng: "crosshair-1__50-50.png", fileSvg: "crosshair-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "open-hand": { filePng: "openhand-1__50-50.png", fileSvg: "openhand-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "closed-hand": { filePng: "closedhand-1__50-50.png", fileSvg: "closedhand-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "resize-ew": { filePng: "resizeeastwest-1__50-50.png", fileSvg: "resizeeastwest-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "resize-ns": { filePng: "resizenorthsouth-1__50-50.png", fileSvg: "resizenorthsouth-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "resize-nwse": { filePng: "resizenorthwestsoutheast-1__50-50.png", fileSvg: "resizenorthwestsoutheast-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "resize-nesw": { filePng: "resizenortheastsouthwest-1__50-50.png", fileSvg: "resizenortheastsouthwest-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "not-allowed": { filePng: "notallowed-1__23-0.png", fileSvg: "notallowed-1__23-0.svg", anchorX: 0.23, anchorY: 0.00 },
+            wait: { filePng: "busybutclickable-1__23-0.png", fileSvg: "busybutclickable-1__23-0.svg", anchorX: 0.23, anchorY: 0.00 },
+            help: { filePng: "help-1__50-50.png", fileSvg: "help-1__50-50.svg", anchorX: 0.50, anchorY: 0.50 }
+        }
+    },
+    windows11: {
+        id: "windows11", label: "Windows 11 Fluent", folder: "windows11", sizeMultiplier: 1.6787,
+        cursors: {
+            arrow: { filePng: "arrow__31-22.png", fileSvg: "arrow__31-22.svg", altPng: "arrow__50-50.png", altSvg: "arrow__50-50.svg", anchorX: 0.31, anchorY: 0.22, altAnchorX: 0.50, altAnchorY: 0.50 },
+            pointer: { filePng: "pointer__54-35.png", fileSvg: "pointer__54-35.svg", anchorX: 0.54, anchorY: 0.35 },
+            text: { filePng: "text__50-50.png", fileSvg: "text__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            crosshair: { filePng: "cross__50-50.png", fileSvg: "cross__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "open-hand": { filePng: "grab__50-50.png", fileSvg: "grab__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "closed-hand": { filePng: "grabbing__50-50.png", fileSvg: "grabbing__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "resize-ew": { filePng: "resize-horizontal__51-49.png", fileSvg: "resize-horizontal__51-49.svg", anchorX: 0.51, anchorY: 0.49 },
+            "resize-ns": { filePng: "resize-vertical__48-50.png", fileSvg: "resize-vertical__48-50.svg", anchorX: 0.48, anchorY: 0.50 },
+            "resize-nwse": { filePng: "resize-diagonal-backslash__50-50.png", fileSvg: "resize-diagonal-backslash__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "resize-nesw": { filePng: "resize-diagonal-slash__50-50.png", fileSvg: "resize-diagonal-slash__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            "not-allowed": { filePng: "block__50-50.png", fileSvg: "block__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            wait: { filePng: "wait__50-50.png", fileSvg: "wait__50-50.svg", anchorX: 0.50, anchorY: 0.50 },
+            help: { filePng: "help__31-22.png", fileSvg: "help__31-22.svg", anchorX: 0.31, anchorY: 0.22 }
+        }
+    },
+    custom: {
+        id: "custom", label: "Figma Minimal", folder: "custom", sizeMultiplier: 1.0,
+        cursors: {
+            arrow: { filePng: "minimal-cursor.png", fileSvg: "minimal-cursor.svg", anchorX: 0.1010, anchorY: 0.0508 },
+            pointer: { filePng: "minimal-cursor.png", fileSvg: "minimal-cursor.svg", anchorX: 0.1010, anchorY: 0.0508 }
+        }
+    }
+};
+
+var RECORDLY_WALLPAPERS = [
+    { id: "tahoe-light", filename: "tahoe-light.jpg", label: "Tahoe Light", start: [0.231, 0.510, 0.965], end: [0.545, 0.361, 0.965] },
+    { id: "tahoe-dark", filename: "tahoe-dark.jpg", label: "Tahoe Dark", start: [0.110, 0.190, 0.380], end: [0.055, 0.065, 0.140] },
+    { id: "midnight-8", filename: "midnight-8.jpg", label: "Midnight Deep", start: [0.118, 0.161, 0.231], end: [0.035, 0.051, 0.086] },
+    { id: "sequoia-blue", filename: "sequoia-blue.jpg", label: "Sequoia Azure", start: [0.145, 0.388, 0.922], end: [0.059, 0.090, 0.165] },
+    { id: "sequoia-blue-orange", filename: "sequoia-blue-orange.jpg", label: "Sequoia Sunset", start: [0.145, 0.450, 0.850], end: [0.920, 0.420, 0.180] },
+    { id: "cherrypop", filename: "cherrypop.jpg", label: "Cherry Pop", start: [0.957, 0.247, 0.369], end: [0.486, 0.227, 0.929] },
+    { id: "dark-studio", filename: "dark-studio", label: "Dark Studio (Gradient)", start: [0.153, 0.153, 0.165], end: [0.035, 0.035, 0.043] },
+    { id: "none", filename: "none", label: "Transparent / None", start: [0.0, 0.0, 0.0], end: [0.0, 0.0, 0.0] },
+    { id: "sonoma-horizon", filename: "sonoma-horizon.jpg", label: "Sonoma Horizon", start: [0.960, 0.620, 0.043], end: [0.118, 0.106, 0.294] },
+    { id: "sonoma-light", filename: "sonoma-light.jpg", label: "Sonoma Light", start: [0.220, 0.680, 0.860], end: [0.940, 0.680, 0.350] },
+    { id: "sonoma-dark", filename: "sonoma-dark.jpg", label: "Sonoma Dark", start: [0.100, 0.240, 0.380], end: [0.070, 0.090, 0.150] },
+    { id: "sonoma-clouds", filename: "sonoma-clouds.jpg", label: "Sonoma Clouds", start: [0.480, 0.640, 0.880], end: [0.850, 0.600, 0.650] },
+    { id: "sonoma-evening", filename: "sonoma-evening.jpg", label: "Sonoma Evening", start: [0.420, 0.220, 0.540], end: [0.120, 0.140, 0.280] },
+    { id: "ventura", filename: "ventura.jpg", label: "Ventura", start: [0.160, 0.560, 0.940], end: [0.960, 0.520, 0.180] },
+    { id: "ventura-dark", filename: "ventura-dark.jpg", label: "Ventura Dark", start: [0.120, 0.240, 0.460], end: [0.480, 0.180, 0.120] },
+    { id: "bluerays", filename: "bluerays.jpeg", label: "Blue Rays", start: [0.050, 0.360, 0.860], end: [0.030, 0.120, 0.340] },
+    { id: "cityscape", filename: "cityscape.jpg", label: "Cityscape", start: [0.180, 0.220, 0.360], end: [0.080, 0.090, 0.160] },
+    { id: "energy-17", filename: "energy-17.jpg", label: "Energy 17", start: [0.024, 0.714, 0.831], end: [0.388, 0.400, 0.945] },
+    { id: "energy-19", filename: "energy-19.jpg", label: "Energy 19", start: [0.880, 0.280, 0.620], end: [0.240, 0.200, 0.720] },
+    { id: "farmvalley", filename: "farmvalley.jpg", label: "Farm Valley", start: [0.280, 0.580, 0.420], end: [0.140, 0.260, 0.220] },
+    { id: "glassmorphism-3", filename: "glassmorphism-3.jpg", label: "Glassmorphism 3", start: [0.320, 0.480, 0.960], end: [0.760, 0.340, 0.880] },
+    { id: "glassmorphism-4", filename: "glassmorphism-4.jpg", label: "Glassmorphism 4", start: [0.100, 0.720, 0.780], end: [0.350, 0.320, 0.880] },
+    { id: "ipad-17-light", filename: "ipad-17-light.jpg", label: "iPad 17 Light", start: [0.340, 0.640, 0.960], end: [0.780, 0.560, 0.960] },
+    { id: "ipad-17-dark", filename: "ipad-17-dark.jpg", label: "iPad 17 Dark", start: [0.140, 0.220, 0.460], end: [0.280, 0.140, 0.380] },
+    { id: "iridescent-9", filename: "iridescent-9.jpg", label: "Iridescent 9", start: [0.460, 0.360, 0.920], end: [0.140, 0.760, 0.820] },
+    { id: "lemonade", filename: "lemonade.jpeg", label: "Lemonade", start: [0.960, 0.760, 0.220], end: [0.940, 0.380, 0.460] },
+    { id: "levels", filename: "levels.jpg", label: "Levels", start: [0.160, 0.260, 0.440], end: [0.060, 0.100, 0.200] },
+    { id: "luisdelrio", filename: "luisdelrio.jpg", label: "Luis Del Rio", start: [0.220, 0.440, 0.580], end: [0.080, 0.160, 0.240] },
+    { id: "mountaintrees", filename: "mountaintrees.jpg", label: "Mountain Trees", start: [0.180, 0.360, 0.320], end: [0.080, 0.140, 0.180] },
+    { id: "wallpaper1", filename: "wallpaper1.jpg", label: "Wallpaper 1", start: [0.220, 0.380, 0.860], end: [0.480, 0.220, 0.720] },
+    { id: "wallpaper2", filename: "wallpaper2.jpg", label: "Wallpaper 2", start: [0.140, 0.580, 0.640], end: [0.080, 0.220, 0.380] },
+    { id: "wallpaper3", filename: "wallpaper3.jpg", label: "Wallpaper 3", start: [0.840, 0.360, 0.420], end: [0.260, 0.160, 0.440] },
+    { id: "wallpaper4", filename: "wallpaper4.jpg", label: "Wallpaper 4", start: [0.260, 0.320, 0.540], end: [0.100, 0.120, 0.220] },
+    { id: "wallpaper7", filename: "wallpaper7.jpg", label: "Wallpaper 7", start: [0.180, 0.460, 0.780], end: [0.100, 0.180, 0.360] },
+    { id: "wallpaper9", filename: "wallpaper9.jpg", label: "Wallpaper 9", start: [0.560, 0.320, 0.780], end: [0.160, 0.140, 0.340] },
+    { id: "wallpaper10", filename: "wallpaper10.jpg", label: "Wallpaper 10", start: [0.200, 0.520, 0.620], end: [0.100, 0.200, 0.280] },
+    { id: "wallpaper11", filename: "wallpaper11.jpg", label: "Wallpaper 11", start: [0.780, 0.440, 0.260], end: [0.240, 0.140, 0.280] },
+    { id: "wallpaper12", filename: "wallpaper12.jpg", label: "Wallpaper 12", start: [0.160, 0.340, 0.620], end: [0.060, 0.120, 0.240] },
+    { id: "wallpaper13", filename: "wallpaper13.jpg", label: "Wallpaper 13", start: [0.360, 0.280, 0.680], end: [0.120, 0.100, 0.260] },
+    { id: "wallpaper15", filename: "wallpaper15.jpg", label: "Wallpaper 15", start: [0.240, 0.480, 0.820], end: [0.120, 0.180, 0.380] },
+    { id: "wispysky", filename: "wispysky.mp4", label: "Wispy Sky (Motion)", start: [0.360, 0.560, 0.860], end: [0.680, 0.820, 0.960], isVideo: true }
+];
+
+var BACKGROUND_PRESETS = {
+    "tahoe-dawn": { label: "Tahoe Dawn", start: [0.231, 0.510, 0.965], end: [0.545, 0.361, 0.965], isRadial: false },
+    "dark-studio": { label: "Dark Studio", start: [0.153, 0.153, 0.165], end: [0.035, 0.035, 0.043], isRadial: true },
+    "midnight-deep": { label: "Midnight Deep", start: [0.118, 0.161, 0.231], end: [0.035, 0.051, 0.086], isRadial: true },
+    "sequoia-azure": { label: "Sequoia Azure", start: [0.145, 0.388, 0.922], end: [0.059, 0.090, 0.165], isRadial: false },
+    "solid-charcoal": { label: "Clean Charcoal", start: [0.118, 0.118, 0.125], end: [0.118, 0.118, 0.125], isRadial: false },
+    "none": { label: "Transparent / None", start: [0, 0, 0], end: [0, 0, 0], isRadial: false }
+};
+
+function isSvgImportSupported() {
+    try {
+        if (typeof app !== "undefined" && app && app.version) {
+            var v = parseFloat(String(app.version));
+            if (!isNaN(v) && v >= 24.0) return true;
+        }
+    } catch (eVer) {}
+    return false;
+}
+
+function getAssetSearchRoots() {
+    var roots = [];
+    function addRoot(p) {
+        if (!p) return;
+        for (var k = 0; k < roots.length; k++) {
+            if (roots[k] === p) return;
+        }
+        roots.push(p);
+    }
+    try {
+        var entryF = TM._entryFile || ((typeof $.fileName !== "undefined" && $.fileName) ? new File($.fileName) : null);
+        if (entryF && entryF.parent && entryF.parent.exists) {
+            addRoot(entryF.parent.fsName + "/assets");
+            addRoot(entryF.parent.fsName + "/after-effects-importer/assets");
+            if (entryF.parent.parent && entryF.parent.parent.exists) {
+                addRoot(entryF.parent.parent.fsName + "/assets");
+            }
+        }
+    } catch (e) {}
+    try {
+        if (typeof Folder !== "undefined" && Folder.current && Folder.current.exists) {
+            addRoot(Folder.current.fsName + "/assets");
+            addRoot(Folder.current.fsName + "/after-effects-importer/assets");
+        }
+    } catch (eCur) {}
+    try {
+        if (typeof $ !== "undefined" && typeof $.getenv === "function") {
+            var envDir = $.getenv("TRACEMOTION_ASSETS_DIR");
+            if (envDir) addRoot(envDir);
+        }
+    } catch (eEnv) {}
+    try {
+        if (typeof Folder !== "undefined" && Folder.appPackage && Folder.appPackage.exists) {
+            addRoot(Folder.appPackage.fsName + "/Scripts/ScriptUI Panels/assets");
+        }
+    } catch (ePkg) {}
+    if (typeof Folder !== "undefined" && Folder.userData && Folder.userData.fsName) {
+        addRoot(Folder.userData.fsName + "/Adobe/After Effects/TraceMotion/assets");
+    }
+    return roots;
+}
+
+function resolveAssetFile(relFolder, candidateNames) {
+    var roots = getAssetSearchRoots();
+    var subPath = relFolder ? ("/" + relFolder + "/") : "/";
+    for (var r = 0; r < roots.length; r++) {
+        var baseDir = roots[r] + subPath;
+        for (var c = 0; c < candidateNames.length; c++) {
+            var name = candidateNames[c];
+            if (!name) continue;
+            var f = new File(baseDir + name);
+            if (f && f.exists) return f;
+        }
+    }
+    return null;
+}
+
+function resolveBackendScriptFile(fileName) {
+    var roots = getAssetSearchRoots();
+    for (var r = 0; r < roots.length; r++) {
+        var parentDir = roots[r].replace(/[\/\\]assets$/, "");
+        var cand = new File(parentDir + "/tm_backend/" + fileName);
+        if (cand && cand.exists) return cand;
+    }
+    return null;
+}
+
+function getCursorAssetFile(styleId, cursorType, preferSvg) {
+    var style = CURSOR_MANIFEST[styleId] || CURSOR_MANIFEST.tahoe;
+    if (!style || !style.folder) return null;
+    var cData = (style.cursors && style.cursors[cursorType]) || (style.cursors && style.cursors.arrow);
+    if (!cData) return null;
+    var candidates = preferSvg
+        ? [cData.fileSvg, cData.altSvg, cData.filePng, cData.altPng]
+        : [cData.filePng, cData.altPng, cData.fileSvg, cData.altSvg];
+    return resolveAssetFile("cursors/" + style.folder, candidates);
+}
+
+function getCursorPreviewFile(styleId) {
+    var previewFile = resolveAssetFile("cursors/previews", [styleId + ".png", styleId + "_preview.png"]);
+    if (previewFile && previewFile.exists) return previewFile;
+    return getCursorAssetFile(styleId, "arrow", false);
+}
+
+function getWallpaperMeta(key) {
+    for (var i = 0; i < RECORDLY_WALLPAPERS.length; i++) {
+        if (RECORDLY_WALLPAPERS[i].filename === key || RECORDLY_WALLPAPERS[i].id === key) {
+            return RECORDLY_WALLPAPERS[i];
+        }
+    }
+    if (BACKGROUND_PRESETS[key]) {
+        return {
+            id: key, filename: key, label: BACKGROUND_PRESETS[key].label,
+            start: BACKGROUND_PRESETS[key].start, end: BACKGROUND_PRESETS[key].end
+        };
+    }
+    return RECORDLY_WALLPAPERS[0];
+}
+
+function getWallpaperAssetFile(filename) {
+    if (!filename || filename === "none" || filename === "dark-studio" || BACKGROUND_PRESETS[filename]) return null;
+    return resolveAssetFile("wallpapers", [filename]);
+}
+
+// =========================================================================
+// Dual-Runtime Local AI (NVIDIA Parakeet + Whisper.cpp) & Cloud API Registry
+// =========================================================================
+var STT_LOCAL_MODELS = [
+    {
+        id: "parakeet-tdt-0.6b-v2-int8",
+        runtime: "parakeet",
+        label: "NVIDIA Parakeet TDT 0.6B v2 (EN, CPU Fast)",
+        sizeLabel: "640 MB",
+        sizeMB: 640,
+        relCheckPath: "parakeet/parakeet-tdt-0.6b-v2-int8/tokens.txt",
+        relFolder: "parakeet/parakeet-tdt-0.6b-v2-int8",
+        archiveUrl: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+        modelType: "nemo_transducer",
+        recommended: true
+    },
+    {
+        id: "parakeet-tdt-0.6b-v3-int8",
+        runtime: "parakeet",
+        label: "NVIDIA Parakeet TDT 0.6B v3 (25 Langs, CPU)",
+        sizeLabel: "670 MB",
+        sizeMB: 670,
+        relCheckPath: "parakeet/parakeet-tdt-0.6b-v3-int8/tokens.txt",
+        relFolder: "parakeet/parakeet-tdt-0.6b-v3-int8",
+        archiveUrl: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+        modelType: "nemo_transducer"
+    },
+    {
+        id: "nemo-fastconformer-ctc-en-int8",
+        runtime: "parakeet",
+        label: "NVIDIA FastConformer CTC (EN, Ultra-Light 4GB)",
+        sizeLabel: "120 MB",
+        sizeMB: 120,
+        relCheckPath: "parakeet/nemo-fastconformer-ctc-en-int8/tokens.txt",
+        relFolder: "parakeet/nemo-fastconformer-ctc-en-int8",
+        archiveUrl: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-fast-conformer-ctc-be-de-en-es-fr-hr-it-pl-ru-uk-20k.tar.bz2",
+        modelType: "nemo_ctc"
+    },
+    {
+        id: "whisper-tiny",
+        runtime: "whisper",
+        label: "Whisper Tiny (Fastest, Low RAM)",
+        sizeLabel: "75 MB",
+        sizeMB: 75,
+        relCheckPath: "whisper/ggml-tiny.bin",
+        relFolder: "whisper/ggml-tiny.bin",
+        downloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
+    },
+    {
+        id: "whisper-base",
+        runtime: "whisper",
+        label: "Whisper Base (Balanced Light)",
+        sizeLabel: "142 MB",
+        sizeMB: 142,
+        relCheckPath: "whisper/ggml-base.bin",
+        relFolder: "whisper/ggml-base.bin",
+        downloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
+    },
+    {
+        id: "whisper-small",
+        runtime: "whisper",
+        label: "Whisper Small (Recordly Default)",
+        sizeLabel: "466 MB",
+        sizeMB: 466,
+        relCheckPath: "whisper/ggml-small.bin",
+        relFolder: "whisper/ggml-small.bin",
+        downloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+        recommended: true
+    },
+    {
+        id: "whisper-medium",
+        runtime: "whisper",
+        label: "Whisper Medium (High Accuracy)",
+        sizeLabel: "1.5 GB",
+        sizeMB: 1500,
+        relCheckPath: "whisper/ggml-medium.bin",
+        relFolder: "whisper/ggml-medium.bin",
+        downloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin"
+    },
+    {
+        id: "whisper-large-v3-turbo",
+        runtime: "whisper",
+        label: "Whisper Large-v3-Turbo (GPU / 16GB+ RAM)",
+        sizeLabel: "1.6 GB",
+        sizeMB: 1620,
+        relCheckPath: "whisper/ggml-large-v3-turbo.bin",
+        relFolder: "whisper/ggml-large-v3-turbo.bin",
+        downloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
+    }
+];
+
+var STT_CLOUD_PROVIDERS = [
+    {
+        id: "nvidia-nim",
+        label: "NVIDIA NIM (Parakeet / Whisper)",
+        baseUrl: "https://integrate.api.nvidia.com/v1/audio/transcriptions",
+        defaultModel: "nvidia/parakeet-tdt-0.6b-v2"
+    },
+    {
+        id: "openai",
+        label: "OpenAI Whisper API",
+        baseUrl: "https://api.openai.com/v1/audio/transcriptions",
+        defaultModel: "whisper-1"
+    },
+    {
+        id: "groq",
+        label: "Groq (Ultra-Fast Whisper)",
+        baseUrl: "https://api.groq.com/openai/v1/audio/transcriptions",
+        defaultModel: "whisper-large-v3-turbo"
+    },
+    {
+        id: "gemini",
+        label: "Google Gemini (Multimodal STT)",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        defaultModel: "gemini-2.5-flash"
+    },
+    {
+        id: "custom",
+        label: "Custom OpenAI-Compatible Endpoint",
+        baseUrl: "http://localhost:8000/v1/audio/transcriptions",
+        defaultModel: "whisper-1"
+    }
+];
+
+var CAPTION_LANGUAGES = [
+    { id: "auto", label: "Auto Detect" },
+    { id: "en", label: "English" },
+    { id: "es", label: "Spanish" },
+    { id: "fr", label: "French" },
+    { id: "de", label: "German" },
+    { id: "it", label: "Italian" },
+    { id: "pt", label: "Portuguese" },
+    { id: "zh", label: "Chinese (Simplified)" },
+    { id: "ja", label: "Japanese" },
+    { id: "ko", label: "Korean" }
+];
+
+function getTraceMotionDataDir() {
+    try {
+        if (typeof $ !== "undefined" && typeof $.getenv === "function") {
+            var localApp = $.getenv("LOCALAPPDATA");
+            if (localApp) return localApp + "/TraceMotion";
+        }
+    } catch (eEnv) {}
+    if (typeof Folder !== "undefined" && Folder.userData && Folder.userData.fsName) {
+        return Folder.userData.fsName + "/TraceMotion";
+    }
+    return "TraceMotionData";
+}
+
+function getSttModelsRootDir() {
+    return getTraceMotionDataDir() + "/models";
+}
+
+function getSttModelById(modelId) {
+    for (var i = 0; i < STT_LOCAL_MODELS.length; i++) {
+        if (STT_LOCAL_MODELS[i].id === modelId) return STT_LOCAL_MODELS[i];
+    }
+    return STT_LOCAL_MODELS[0];
+}
+
+function getSttModelsForRuntime(runtimeId) {
+    var list = [];
+    for (var i = 0; i < STT_LOCAL_MODELS.length; i++) {
+        if (STT_LOCAL_MODELS[i].runtime === runtimeId) list.push(STT_LOCAL_MODELS[i]);
+    }
+    return list;
+}
+
+function getSttModelLocalPath(modelId) {
+    var meta = getSttModelById(modelId);
+    if (!meta) return "";
+    return getSttModelsRootDir() + "/" + meta.relFolder;
+}
+
+function isLocalSttModelDownloaded(modelId) {
+    var meta = getSttModelById(modelId);
+    if (!meta) return false;
+    try {
+        var checkFile = new File(getSttModelsRootDir() + "/" + meta.relCheckPath);
+        if (checkFile && checkFile.exists) {
+            if (typeof checkFile.length === "number" && checkFile.length === 0) return false;
+            return true;
+        }
+    } catch (e) {}
+    return false;
+}
+
+function getCloudProviderById(providerId) {
+    for (var i = 0; i < STT_CLOUD_PROVIDERS.length; i++) {
+        if (STT_CLOUD_PROVIDERS[i].id === providerId) return STT_CLOUD_PROVIDERS[i];
+    }
+    return STT_CLOUD_PROVIDERS[0];
+}
+
+function loadCloudApiKey(providerId) {
+    try {
+        var f = new File(getTraceMotionDataDir() + "/secrets.json");
+        var txt = readTextFileSafe(f);
+        if (!txt) return "";
+        var parsed = JSONParser.parse(txt);
+        return (parsed && parsed[providerId]) ? String(parsed[providerId]) : "";
+    } catch (e) {
+        return "";
+    }
+}
+
+function saveCloudApiKey(providerId, apiKey) {
+    try {
+        var f = new File(getTraceMotionDataDir() + "/secrets.json");
+        var parsed = {};
+        var txt = readTextFileSafe(f);
+        if (txt) {
+            try { parsed = JSONParser.parse(txt) || {}; } catch (eP) { parsed = {}; }
+        }
+        parsed[providerId] = String(apiKey || "");
+        return writeTextFileSafe(f, JSONParser.stringify(parsed));
+    } catch (e) {
+        return false;
+    }
+}

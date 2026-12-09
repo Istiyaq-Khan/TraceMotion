@@ -4,7 +4,7 @@
 # =====================================================================
 
 param (
-    [string]$Version = "v1.1.0",
+    [string]$Version = "v2.0.0",
     [switch]$SkipObsBuild = $false
 )
 
@@ -30,7 +30,15 @@ if ($LASTEXITCODE -ne 0) {
 if ($LASTEXITCODE -ne 0) {
     Write-Error "test_zoom_math.js failed! Aborting release packaging."
 }
-Write-Host "All tests passed cleanly!" -ForegroundColor Green
+& node "$rootDir/scripts/test_webcam_math.js"
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "test_webcam_math.js failed! Aborting release packaging."
+}
+& node "$rootDir/scripts/test_captions_pipeline.js"
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "test_captions_pipeline.js failed! Aborting release packaging."
+}
+Write-Host "All 5 validation suites passed cleanly!" -ForegroundColor Green
 
 # 2. Build OBS Studio Native Plugin via portable build.bat
 $dllSrc = "$rootDir/obs-telemetry-recorder/build/tracemotion-obs.dll"
@@ -57,19 +65,22 @@ Write-Host "`n[3/4] Packaging After Effects ScriptUI Panel..." -ForegroundColor 
 $aeStaging = Join-Path $distDir "TraceMotion-AfterEffects-Panel"
 New-Item -ItemType Directory -Path $aeStaging | Out-Null
 Copy-Item "$rootDir/after-effects-importer/TraceMotionImporter.jsx" -Destination $aeStaging
+Copy-Item -Path "$rootDir/after-effects-importer/tm_modules" -Destination $aeStaging -Recurse
+Copy-Item -Path "$rootDir/after-effects-importer/tm_backend" -Destination $aeStaging -Recurse
 Copy-Item -Path "$rootDir/after-effects-importer/assets" -Destination $aeStaging -Recurse
 
 $aeInstallTxt = @"
-TraceMotion Studio - After Effects Panel Installation
-=====================================================
+TraceMotion Studio v2.0 - After Effects Panel Installation
+==========================================================
 
-1. Copy 'TraceMotionImporter.jsx' AND the 'assets' folder into your After Effects ScriptUI Panels directory:
+1. Copy 'TraceMotionImporter.jsx' AND the folders 'tm_modules', 'tm_backend', and 'assets'
+   into your After Effects ScriptUI Panels directory:
    - Windows: C:\Program Files\Adobe\Adobe After Effects <version>\Support Files\Scripts\ScriptUI Panels\
    - macOS:   /Applications/Adobe After Effects <version>/Scripts/ScriptUI Panels/
 
 2. In After Effects, navigate to:
    - Edit > Preferences > Scripting & Expressions
-   - Ensure 'Allow Scripts to Write Files and Access Network' is CHECKED.
+   - Ensure 'Allow Scripts to Write Files and Access Network' is CHECKED (required for AI Auto-Captions local model downloads & Cloud API calls).
 
 3. Restart After Effects.
 4. Launch TraceMotion from the menu: Window > TraceMotionImporter.jsx

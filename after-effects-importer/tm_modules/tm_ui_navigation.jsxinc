@@ -1,0 +1,675 @@
+/**
+ * TraceMotion Module: Responsive Dark-Studio ScriptUI Shell & Live Preview
+ * Preserves 100% of Setup/Cursor/Frame navigation, adds Webcam + Captions tabs with Lucide icons.
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+function buildUI(thisObj) {
+    var win = (thisObj instanceof Panel) ? thisObj : new Window("palette", "TraceMotion Studio", undefined, { resizeable: true });
+    if (!win) return null;
+
+    var isWin = isWindowsOs();
+    win.orientation = "column";
+    win.alignChildren = ["fill", "top"];
+    win.spacing = 0;
+    win.margins = 0;
+    win.minimumSize = [240, 280];
+
+    try {
+        win.graphics.backgroundColor = win.graphics.newBrush(win.graphics.BrushType.SOLID_COLOR, [0.125, 0.125, 0.140, 1]);
+    } catch (eBg) {}
+
+    // Hydrate persistent state (backward compatible with v7 preferences)
+    var state = {
+        currentBgKey: getPref("selectedBgKey", "tahoe-light.jpg"),
+        currentCursorKey: getPref("selectedCursorKey", "tahoe"),
+        currentZoomScale: clampNum(parseFloat(getPref("selectedZoomScale", "1.80")) || 1.80, 1.2, 3.2),
+        currentZoomMode: getPref("selectedZoomMode", "auto-cluster"),
+        currentMotionFeel: getPref("selectedMotionFeel", "natural"),
+        currentCursorSize: clampNum(parseInt(getPref("selectedCursorSize", "100"), 10) || 100, 50, 200),
+        currentCornerRadius: clampNum(parseInt(getPref("selectedCornerRadius", "20"), 10) || 20, 0, 48),
+        currentMargin: clampNum(parseInt(getPref("selectedMargin", "12"), 10) || 12, 0, 25),
+        currentShadow: clampNum(parseInt(getPref("selectedShadow", "65"), 10) || 65, 0, 100),
+        currentRippleColor: getPref("selectedRippleColor", "#2563EB"),
+        currentSyncOffsetMs: clampNum(parseInt(getPref("selectedSyncOffsetMs", "0"), 10) || 0, -1000, 1000),
+        optTypingSpeedup: getBoolPref("enableTypingSpeedup", true),
+        optTypingZoom: getBoolPref("enableTypingZoom", true),
+        optScrollSpeedup: getBoolPref("enableScrollSpeedup", true),
+        optScrollZoom: getBoolPref("enableScrollZoom", true),
+        optAutoStates: getBoolPref("enableAutoStates", true),
+        optVelocitySway: getBoolPref("enableVelocitySway", true),
+        optClickBounce: getBoolPref("enableClickBounce", true),
+        optMotionBlur: getBoolPref("enableMotionBlur", true),
+        optVectorCursor: getBoolPref("enableVectorCursors", isSvgImportSupported()),
+        selectedVideoFile: null,
+        selectedJsonFile: null,
+        stageClickPos: { x: 0.62, y: 0.48, hasRipple: true },
+
+        // Webcam state (1:1 Recordly defaults)
+        wbEnabled: getBoolPref("wbEnabled", false),
+        wbMode: "separate",
+        wbFile: null,
+        wbTimeOffsetMs: 0,
+        wbCanvasRect: null,
+        wbScreenRect: null,
+        wbShapePreset: getPref("wbShapePreset", "circle"),
+        wbWidth: clampNum(parseInt(getPref("wbWidth", "40"), 10) || 40, 10, 100),
+        wbHeight: clampNum(parseInt(getPref("wbHeight", "40"), 10) || 40, 10, 100),
+        wbRoundness: clampNum(parseInt(getPref("wbRoundness", "100"), 10), 0, 100),
+        wbMargin: clampNum(parseInt(getPref("wbMargin", "24"), 10), 0, 96),
+        wbShadow: clampNum(parseInt(getPref("wbShadow", "30"), 10), 0, 100),
+        wbBorderWidth: clampNum(parseInt(getPref("wbBorderWidth", "0"), 10) || 0, 0, 12),
+        wbBorderColor: getPref("wbBorderColor", "#FFFFFF"),
+        wbPositionPreset: getPref("wbPositionPreset", "bottom-right"),
+        wbPositionX: 1.0,
+        wbPositionY: 1.0,
+        wbReactToZoom: getBoolPref("wbReactToZoom", true),
+        wbMirror: getBoolPref("wbMirror", true),
+        wbEntrancePop: getBoolPref("wbEntrancePop", false),
+        wbCursorDodge: getBoolPref("wbCursorDodge", false),
+        wbAudioPulse: getBoolPref("wbAudioPulse", false),
+
+        // Captions state (1:1 Recordly + Parakeet Kinetic defaults)
+        capEnabled: getBoolPref("capEnabled", false),
+        capRuntime: getPref("capRuntime", "parakeet"),
+        capLocalModelId: getPref("capLocalModelId", "parakeet-tdt-0.6b-v3-int8"),
+        capCloudProvider: getPref("capCloudProvider", "nvidia-nim"),
+        capCloudUrl: getPref("capCloudUrl", ""),
+        capCloudModel: getPref("capCloudModel", ""),
+        capLanguage: getPref("capLanguage", "auto"),
+        capFile: null,
+        capCues: [],
+        capAnimStyle: getPref("capAnimStyle", "fade"),
+        capKineticHighlight: getBoolPref("capKineticHighlight", true),
+        capFontSize: clampNum(parseInt(getPref("capFontSize", "30"), 10) || 30, 16, 72),
+        capBottomOffset: clampNum(parseInt(getPref("capBottomOffset", "3"), 10), 0, 30),
+        capMaxWidth: clampNum(parseInt(getPref("capMaxWidth", "62"), 10) || 62, 40, 95),
+        capMaxRows: clampNum(parseInt(getPref("capMaxRows", "1"), 10) || 1, 1, 4),
+        capBoxRadius: clampNum(parseInt(getPref("capBoxRadius", "18"), 10), 0, 40),
+        capBgOpacity: clampNum(parseFloat(getPref("capBgOpacity", "0.90")), 0.0, 1.0),
+        capTextColor: "#FFFFFF",
+        capInactiveColor: "#94A3B8",
+        capHighlightColor: "#3B82F6"
+    };
+    if (isNaN(state.wbRoundness)) state.wbRoundness = 100;
+    if (isNaN(state.wbMargin)) state.wbMargin = 24;
+    if (isNaN(state.wbShadow)) state.wbShadow = 30;
+    if (isNaN(state.capBottomOffset)) state.capBottomOffset = 3;
+    if (isNaN(state.capBoxRadius)) state.capBoxRadius = 18;
+    if (isNaN(state.capBgOpacity)) state.capBgOpacity = 0.90;
+    state.stageClickPos.hasRipple = (state.currentRippleColor !== "none");
+
+    var fonts = {
+        hud: ScriptUI.newFont("dialog", "BOLD", 9),
+        tabBold: ScriptUI.newFont("dialog", "BOLD", 10),
+        tabReg: ScriptUI.newFont("dialog", "REGULAR", 10),
+        bold10: ScriptUI.newFont("dialog", "BOLD", 10),
+        reg9: ScriptUI.newFont("dialog", "REGULAR", 9)
+    };
+
+    // Cached preview images
+    var cachedBgImage = null, cachedBgKey = "", cachedCursorImage = null, cachedCursorKey = "";
+    function refreshPreviewAssets() {
+        if (cachedBgKey !== state.currentBgKey) {
+            cachedBgKey = state.currentBgKey;
+            cachedBgImage = null;
+            var meta = getWallpaperMeta(state.currentBgKey);
+            if (state.currentBgKey !== "none" && state.currentBgKey !== "dark-studio" && !meta.isVideo) {
+                var wpF = getWallpaperAssetFile(state.currentBgKey);
+                if (wpF && wpF.exists) { try { cachedBgImage = ScriptUI.newImage(wpF); } catch (eI) {} }
+            }
+        }
+        if (cachedCursorKey !== state.currentCursorKey) {
+            cachedCursorKey = state.currentCursorKey;
+            cachedCursorImage = null;
+            var curF = getCursorAssetFile(state.currentCursorKey, "arrow", false);
+            if (curF && curF.exists) { try { cachedCursorImage = ScriptUI.newImage(curF); } catch (eC) {} }
+        }
+    }
+    refreshPreviewAssets();
+
+    // 1. Sticky Interactive Preview Canvas
+    var previewCanvas = win.add("customview", [0, 0, 330, 128]);
+    previewCanvas.helpTip = "Live Studio Preview — click anywhere to test ripple & cursor placement";
+
+    function redrawPreview() {
+        try { previewCanvas.notify("onDraw"); } catch (eR) {}
+    }
+
+    previewCanvas.onDraw = function () {
+        var g = this.graphics;
+        var w = this.size[0], h = this.size[1];
+        if (w < 10 || h < 10) return;
+        var bgBrush = g.newBrush(g.BrushType.SOLID_COLOR, [0.09, 0.095, 0.11, 1]);
+        var borderPen = g.newPen(g.PenType.SOLID_COLOR, [0.22, 0.24, 0.29, 1], 1);
+        g.newPath(); g.rectPath(0, 0, w, h); g.fillPath(bgBrush);
+
+        var hudLabel = state.currentZoomScale.toFixed(2) + "x • " + state.currentCursorKey + " • " + getWallpaperMeta(state.currentBgKey).label;
+        if (state.wbEnabled) hudLabel += " • Cam";
+        if (state.capEnabled) hudLabel += " • CC";
+
+        // Compact ribbon mode when dock is short or ultra-narrow
+        if (h <= 46 || w < 220) {
+            var pillBrush = g.newBrush(g.BrushType.SOLID_COLOR, [0.14, 0.15, 0.19, 1]);
+            drawRoundedRectPath(g, 6, 5, w - 12, h - 10, 6);
+            g.fillPath(pillBrush); g.strokePath(borderPen);
+            var wPen = g.newPen(g.PenType.SOLID_COLOR, [0.92, 0.94, 0.98, 1], 1);
+            drawCenteredText(g, hudLabel, wPen, 12, 5, w - 24, h - 10, fonts.hud, "left");
+            return;
+        }
+
+        // Wallpaper background
+        if (cachedBgImage) {
+            try { g.drawImage(cachedBgImage, 0, 0, w, h); } catch (eDI) {}
+        } else if (state.currentBgKey === "none") {
+            var chkA = g.newBrush(g.BrushType.SOLID_COLOR, [0.14, 0.145, 0.16, 1]);
+            var chkB = g.newBrush(g.BrushType.SOLID_COLOR, [0.18, 0.185, 0.20, 1]);
+            var cell = 12;
+            for (var cy = 0; cy < h; cy += cell) {
+                for (var cx = 0; cx < w; cx += cell) {
+                    g.newPath(); g.rectPath(cx, cy, cell, cell);
+                    g.fillPath((((cx / cell) + (cy / cell)) % 2 === 0) ? chkA : chkB);
+                }
+            }
+        } else {
+            var metaC = getWallpaperMeta(state.currentBgKey).color || [0.14, 0.16, 0.22];
+            var stBrush = g.newBrush(g.BrushType.SOLID_COLOR, [metaC[0], metaC[1], metaC[2], 1]);
+            g.newPath(); g.rectPath(0, 0, w, h); g.fillPath(stBrush);
+        }
+
+        // Framed Recording Window + Shadow
+        var mFrac = (state.currentMargin / 100.0) * 0.55;
+        var winX = Math.round(w * (0.06 + mFrac));
+        var winY = Math.round(h * (0.10 + mFrac * 0.7));
+        var winW = Math.max(40, w - winX * 2);
+        var winH = Math.max(26, h - winY * 2);
+        var rad = Math.min(Math.round(state.currentCornerRadius * 0.35), Math.floor(Math.min(winW, winH) * 0.4));
+
+        if (state.currentShadow > 0) {
+            var shAlpha = clampNum((state.currentShadow / 100.0) * 0.42, 0.04, 0.45);
+            var shBrush = g.newBrush(g.BrushType.SOLID_COLOR, [0, 0, 0, shAlpha]);
+            drawRoundedRectPath(g, winX + 2, winY + 5, winW, winH, rad);
+            g.fillPath(shBrush);
+        }
+        var winBrush = g.newBrush(g.BrushType.SOLID_COLOR, [0.11, 0.12, 0.15, 0.96]);
+        var winPen = g.newPen(g.PenType.SOLID_COLOR, [0.30, 0.33, 0.40, 0.9], 1);
+        drawRoundedRectPath(g, winX, winY, winW, winH, rad);
+        g.fillPath(winBrush); g.strokePath(winPen);
+
+        // macOS window header dots
+        var dotCols = [[0.94, 0.35, 0.33, 1], [0.96, 0.74, 0.25, 1], [0.24, 0.80, 0.42, 1]];
+        for (var di = 0; di < 3; di++) {
+            g.newPath(); g.ellipsePath(winX + 8 + di * 9, winY + 6, 5, 5);
+            g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, dotCols[di]));
+        }
+
+        // Live Webcam Overlay Preview (1:1 Recordly Squircle geometry)
+        if (state.wbEnabled) {
+            var zPrev = state.wbReactToZoom ? state.currentZoomScale : 1.0;
+            var wbMarginScaled = scaleWebcamOverlayPixels(state.wbMargin, w);
+            var wbW = Math.max(18, Math.round(getWebcamOverlaySizePx(w, h, state.wbWidth, wbMarginScaled, zPrev, state.wbReactToZoom) * 0.65));
+            var wbH = Math.max(18, Math.round(getWebcamOverlaySizePx(w, h, state.wbHeight, wbMarginScaled, zPrev, state.wbReactToZoom) * 0.65));
+            var wbPos = getWebcamOverlayPositionPx(w, h, wbW, wbH, Math.max(4, Math.round(wbMarginScaled)), state.wbPositionPreset, state.wbPositionX, state.wbPositionY);
+            var wbRad = getWebcamCornerRadiusPx(state.wbRoundness, wbW, wbH);
+            var wbX = Math.round(wbPos.x);
+            var wbY = Math.round(wbPos.y);
+            var wbCx = wbX + wbW / 2.0;
+            var wbCy = wbY + wbH / 2.0;
+            if (state.wbShadow > 0) {
+                drawSquirclePath(g, wbX + 1, wbY + 3, wbW, wbH, wbRad);
+                g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, [0, 0, 0, clampNum((state.wbShadow / 100.0) * 0.45, 0.06, 0.48)]));
+            }
+            drawSquirclePath(g, wbX, wbY, wbW, wbH, wbRad);
+            g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, [0.16, 0.22, 0.32, 0.96]));
+            var wbStrokeCol = state.wbBorderWidth > 0 ? hexToRgb(state.wbBorderColor) : [0.35, 0.62, 1.0];
+            g.strokePath(g.newPen(g.PenType.SOLID_COLOR, [wbStrokeCol[0], wbStrokeCol[1], wbStrokeCol[2], 0.95], Math.max(1, Math.round(state.wbBorderWidth * 0.3))));
+            // Subtle speaker silhouette
+            var headR = Math.max(3, Math.round(Math.min(wbW, wbH) * 0.16));
+            g.newPath(); g.ellipsePath(wbCx - headR, wbCy - headR * 1.3, headR * 2, headR * 2);
+            g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, [0.70, 0.80, 0.95, 0.85]));
+        }
+
+        // Live Caption Pill Preview (1:1 Recordly style + Kinetic Highlight)
+        if (state.capEnabled) {
+            var capW = Math.min(w - 16, Math.max(84, Math.round(w * (state.capMaxWidth / 100.0))));
+            var capH = 20;
+            var capX = Math.round((w - capW) / 2);
+            var capY = Math.max(24, Math.round(h - (h * (state.capBottomOffset / 100.0)) - capH - 4));
+            var capR = Math.min(Math.round(capH / 2), Math.round(state.capBoxRadius * 0.4));
+            drawSquirclePath(g, capX, capY, capW, capH, capR);
+            g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, [0.06, 0.07, 0.10, clampNum(state.capBgOpacity, 0.15, 0.96)]));
+            var sampleCap = state.capKineticHighlight ? "TraceMotion [LIVE] AI" : "TraceMotion AI Captions";
+            var capPen = g.newPen(g.PenType.SOLID_COLOR, state.capKineticHighlight ? [0.42, 0.72, 1.0, 1] : [1, 1, 1, 1], 1);
+            drawCenteredText(g, sampleCap, capPen, capX + 4, capY, capW - 8, capH, fonts.hud, "center");
+        }
+
+        // Click Ripple + Cursor
+        var cxP = Math.round(winX + winW * state.stageClickPos.x);
+        var cyP = Math.round(winY + winH * state.stageClickPos.y);
+        if (state.stageClickPos.hasRipple && state.currentRippleColor !== "none") {
+            var rc = hexToRgb(state.currentRippleColor);
+            g.newPath(); g.ellipsePath(cxP - 11, cyP - 11, 22, 22);
+            g.strokePath(g.newPen(g.PenType.SOLID_COLOR, [rc[0], rc[1], rc[2], 0.90], 2));
+        }
+        var curDim = Math.max(12, Math.round(18 * (state.currentCursorSize / 100.0)));
+        if (cachedCursorImage) {
+            try { g.drawImage(cachedCursorImage, cxP, cyP, curDim, curDim); } catch (eDC) {}
+        } else {
+            g.newPath(); g.moveTo(cxP, cyP); g.lineTo(cxP, cyP + 12); g.lineTo(cxP + 4, cyP + 9); g.lineTo(cxP + 9, cyP + 9); g.closePath();
+            g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, [1, 1, 1, 1]));
+        }
+
+        // Top HUD badge
+        var hudW = Math.min(w - 14, Math.max(120, Math.round(hudLabel.length * 5.6 + 16)));
+        drawRoundedRectPath(g, 6, 5, hudW, 18, 5);
+        g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, [0.07, 0.08, 0.11, 0.84]));
+        drawCenteredText(g, hudLabel, g.newPen(g.PenType.SOLID_COLOR, [0.92, 0.94, 0.98, 1], 1), 11, 5, hudW - 10, 18, fonts.hud, "left");
+    };
+
+    try {
+        previewCanvas.addEventListener("mousedown", function (ev) {
+            var w = previewCanvas.size[0], h = previewCanvas.size[1];
+            if (w > 20 && h > 46) {
+                state.stageClickPos.x = clampNum(ev.clientX / w, 0.12, 0.88);
+                state.stageClickPos.y = clampNum(ev.clientY / h, 0.18, 0.84);
+                state.stageClickPos.hasRipple = (state.currentRippleColor !== "none");
+                redrawPreview();
+            }
+        });
+    } catch (eEv) {}
+
+    // 2. Responsive 5-Tab Bar with Lucide Icons
+    var tabBar = win.add("group");
+    tabBar.orientation = "column";
+    tabBar.alignChildren = ["fill", "top"];
+    tabBar.spacing = 4;
+    tabBar.margins = [8, 6, 8, 4];
+
+    var tabDefs = [
+        { id: "setup", label: "Setup", icon: "sliders-horizontal" },
+        { id: "cursor", label: "Cursor", icon: "mouse-pointer-2" },
+        { id: "frame", label: "Frame", icon: "frame" },
+        { id: "webcam", label: "Webcam", icon: "video" },
+        { id: "captions", label: "Captions", icon: "captions" }
+    ];
+    var activeTabId = "setup";
+    var tabButtons = [];
+
+    for (var ti = 0; ti < tabDefs.length; ti++) {
+        var td = tabDefs[ti];
+        var tb = createLucideButton(tabBar, [0, 0, 72, 26], td.label, td.icon, {
+            active: (td.id === activeTabId),
+            font: fonts.tabBold,
+            helpTip: "Open " + td.label + " panel"
+        });
+        tb._tabId = td.id;
+        tb.onClick = function () { selectTab(this._tabId); };
+        tabButtons.push(tb);
+    }
+
+    // 3. Scrollable Body Viewport
+    var bodyHost = win.add("group");
+    bodyHost.orientation = "row";
+    bodyHost.alignChildren = ["left", "top"];
+    bodyHost.spacing = 0;
+    bodyHost.margins = 0;
+
+    var scrollViewport = bodyHost.add("group", [0, 0, 320, 420]);
+    scrollViewport.orientation = "stack";
+    scrollViewport.margins = 0;
+
+    var vScrollBar = bodyHost.add("scrollbar", [0, 0, 14, 420], 0, 0, 100);
+    vScrollBar.visible = false;
+
+    var helpers = {};
+    var refs = {
+        previewCanvas: previewCanvas,
+        tabBar: tabBar,
+        tabButtons: tabButtons,
+        bodyHost: bodyHost,
+        scrollViewport: scrollViewport,
+        vScrollBar: vScrollBar
+    };
+
+    function setCtrlBoxWidth(ctrl, w, h) {
+        var cw = Math.max(24, Math.round(w));
+        if (typeof h === "number") {
+            ctrl.preferredSize = [cw, h];
+            ctrl.size = [cw, h];
+            if (ctrl.bounds && ctrl.bounds.length === 4) {
+                ctrl.bounds = [ctrl.bounds[0], ctrl.bounds[1], ctrl.bounds[0] + cw, ctrl.bounds[1] + h];
+            }
+        } else {
+            ctrl.preferredSize[0] = cw;
+            ctrl.size[0] = cw;
+        }
+    }
+
+    function setRowEqualButtons(rowGrp, btns, totalW, gap, btnH) {
+        var count = btns.length;
+        if (count === 0) return;
+        setCtrlBoxWidth(rowGrp, totalW, btnH);
+        var eachW = Math.max(30, Math.floor((totalW - gap * (count - 1)) / count));
+        var rem = totalW - eachW * count - gap * (count - 1);
+        for (var i = 0; i < count; i++) {
+            var bw = eachW + (i === count - 1 ? rem : 0);
+            setCtrlBoxWidth(btns[i], bw, btnH);
+        }
+    }
+
+    helpers.setCtrlBoxWidth = setCtrlBoxWidth;
+    helpers.setRowEqualButtons = setRowEqualButtons;
+    helpers.redrawPreview = redrawPreview;
+    helpers.refreshPreviewAssets = refreshPreviewAssets;
+
+    var uiCtx = { state: state, scrollViewport: scrollViewport, refs: refs, helpers: helpers, fonts: fonts };
+    var setupTab = buildSetupTab(uiCtx);
+    var cursorTab = buildCursorTab(uiCtx);
+    var frameTab = buildFrameTab(uiCtx);
+    var webcamTab = buildWebcamTab(uiCtx);
+    var captionsTab = buildCaptionsTab(uiCtx);
+    var allTabs = { setup: setupTab, cursor: cursorTab, frame: frameTab, webcam: webcamTab, captions: captionsTab };
+
+    helpers.onSidecarsDiscovered = function (sidecars) {
+        if (webcamTab.onSidecars) webcamTab.onSidecars(sidecars);
+        if (captionsTab.onSidecars) captionsTab.onSidecars(sidecars);
+    };
+
+    // 4. Pinned Bottom Action Bar with Lucide Icons
+    var bottomBar = win.add("group");
+    bottomBar.orientation = "row";
+    bottomBar.alignChildren = ["fill", "center"];
+    bottomBar.spacing = 6;
+    bottomBar.margins = [8, 6, 8, 8];
+
+    var btnGenerate = createLucideButton(bottomBar, [0, 0, 140, 30], "Generate Rig", "sparkles", {
+        tone: "primary", font: fonts.tabBold,
+        helpTip: "Import recording, webcam, and captions into a new TraceMotion composition"
+    });
+    var btnUpdate = createLucideButton(bottomBar, [0, 0, 82, 30], "Update", "refresh-cw", {
+        font: fonts.tabReg,
+        helpTip: "Update active TraceMotion rig sliders & styles in-place"
+    });
+    var btnReset = createLucideButton(bottomBar, [0, 0, 74, 30], "Reset", "rotate-ccw", {
+        font: fonts.tabReg,
+        helpTip: "Reset all Studio settings back to Recordly defaults"
+    });
+    refs.bottomBar = bottomBar;
+    refs.btnGenerate = btnGenerate;
+    refs.btnUpdate = btnUpdate;
+    refs.btnReset = btnReset;
+
+    function gatherOptions() {
+        return {
+            wallpaper: state.currentBgKey,
+            backgroundPreset: state.currentBgKey,
+            cursorStyle: state.currentCursorKey,
+            zoomDepthScale: state.currentZoomScale,
+            zoomMode: state.currentZoomMode,
+            motionFeel: state.currentMotionFeel,
+            cursorScale: state.currentCursorSize,
+            cornerRadius: state.currentCornerRadius,
+            canvasMargin: state.currentMargin,
+            shadowIntensity: state.currentShadow,
+            clickEffect: state.currentRippleColor,
+            syncOffsetMs: state.currentSyncOffsetMs,
+            enableTypingSpeedup: state.optTypingSpeedup,
+            enableTypingZoom: state.optTypingZoom,
+            enableScrollSpeedup: state.optScrollSpeedup,
+            enableScrollZoom: state.optScrollZoom,
+            enableAutoStates: state.optAutoStates,
+            enableVelocitySway: state.optVelocitySway,
+            enableClickBounce: state.optClickBounce,
+            enableMotionBlur: state.optMotionBlur,
+            preferVectorSvg: state.optVectorCursor,
+            webcam: {
+                enabled: state.wbEnabled,
+                mode: state.wbMode,
+                file: state.wbFile,
+                timeOffsetMs: state.wbTimeOffsetMs,
+                canvasRect: state.wbCanvasRect,
+                screenRect: state.wbScreenRect,
+                shapePreset: state.wbShapePreset,
+                width: state.wbWidth,
+                height: state.wbHeight,
+                roundness: state.wbRoundness,
+                margin: state.wbMargin,
+                shadow: state.wbShadow,
+                borderWidth: state.wbBorderWidth,
+                borderColor: state.wbBorderColor,
+                positionPreset: state.wbPositionPreset,
+                positionX: state.wbPositionX,
+                positionY: state.wbPositionY,
+                reactToZoom: state.wbReactToZoom,
+                mirror: state.wbMirror,
+                enableEntrancePop: state.wbEntrancePop,
+                enableCursorDodge: state.wbCursorDodge,
+                enableAudioPulse: state.wbAudioPulse
+            },
+            captions: {
+                enabled: state.capEnabled,
+                cues: state.capCues,
+                file: state.capFile,
+                animationStyle: state.capAnimStyle,
+                kineticWordHighlight: state.capKineticHighlight,
+                fontSize: state.capFontSize,
+                bottomOffset: state.capBottomOffset,
+                maxWidth: state.capMaxWidth,
+                maxRows: state.capMaxRows,
+                boxRadius: state.capBoxRadius,
+                backgroundOpacity: state.capBgOpacity,
+                textColor: state.capTextColor,
+                inactiveTextColor: state.capInactiveColor,
+                highlightColor: state.capHighlightColor
+            }
+        };
+    }
+
+    btnGenerate.onClick = function () {
+        if (!state.selectedVideoFile || !state.selectedVideoFile.exists) {
+            alert("Please browse and select a recording video on the Setup tab first.", "TraceMotion Studio");
+            selectTab("setup");
+            return;
+        }
+        buildTraceMotionRig(state.selectedVideoFile, state.selectedJsonFile, gatherOptions());
+    };
+    btnUpdate.onClick = function () {
+        var activeComp = (typeof app !== "undefined" && app.project) ? app.project.activeItem : null;
+        if (!activeComp || !(activeComp instanceof CompItem)) {
+            alert("Open a TraceMotion composition in After Effects first to update its rig in-place.", "TraceMotion Studio");
+            return;
+        }
+        if (!updateActiveTraceMotionRig(activeComp, gatherOptions())) {
+            alert("Active composition does not contain a TraceMotion_Camera_Controller layer.", "TraceMotion Studio");
+        }
+    };
+    btnReset.onClick = function () {
+        setupTab.reset(); cursorTab.reset(); frameTab.reset(); webcamTab.reset(); captionsTab.reset();
+        refreshPreviewAssets(); redrawPreview();
+    };
+
+    // Scroll positioning helper
+    var currentScrollY = 0;
+    var maxScrollY = 0;
+    var isWideMode = false;
+
+    function applyScrollPosition() {
+        var offset = -Math.round(currentScrollY);
+        if (isWideMode) {
+            var leftY = offset;
+            var setupH = Math.max(240, setupTab.group.preferredSize[1] || 360);
+            var wbH = Math.max(240, webcamTab.group.preferredSize[1] || 380);
+            setupTab.group.bounds = [0, leftY, setupTab.group.bounds[2] - setupTab.group.bounds[0], leftY + setupH];
+            webcamTab.group.bounds = [0, leftY + setupH + 10, webcamTab.group.bounds[2] - webcamTab.group.bounds[0], leftY + setupH + 10 + wbH];
+
+            var rx = (setupTab.group.bounds[2] - setupTab.group.bounds[0]) + 12;
+            var rw = cursorTab.group.bounds[2] - cursorTab.group.bounds[0];
+            var curH = Math.max(160, cursorTab.group.preferredSize[1] || 200);
+            var frH = Math.max(200, frameTab.group.preferredSize[1] || 250);
+            var capH = Math.max(280, captionsTab.group.preferredSize[1] || 440);
+            cursorTab.group.bounds = [rx, offset, rx + rw, offset + curH];
+            frameTab.group.bounds = [rx, offset + curH + 10, rx + rw, offset + curH + 10 + frH];
+            captionsTab.group.bounds = [rx, offset + curH + frH + 20, rx + rw, offset + curH + frH + 20 + capH];
+        } else {
+            var activeGrp = allTabs[activeTabId].group;
+            var ah = Math.max(160, activeGrp.preferredSize[1] || 360);
+            var aw = activeGrp.bounds[2] - activeGrp.bounds[0];
+            activeGrp.bounds = [0, offset, aw, offset + ah];
+        }
+    }
+
+    vScrollBar.onChanging = function () {
+        currentScrollY = clampNum(vScrollBar.value, 0, maxScrollY);
+        applyScrollPosition();
+    };
+
+    function selectTab(tabId) {
+        if (!allTabs[tabId]) tabId = "setup";
+        activeTabId = tabId;
+        currentScrollY = 0;
+        vScrollBar.value = 0;
+        for (var i = 0; i < tabButtons.length; i++) {
+            tabButtons[i]._active = (tabButtons[i]._tabId === activeTabId);
+            try { tabButtons[i].notify("onDraw"); } catch (eT) {}
+        }
+        layoutResponsive();
+    }
+    helpers.selectTab = selectTab;
+
+    function layoutResponsive() {
+        var W = (win.size && win.size[0] > 40) ? win.size[0] : ((win.bounds && (win.bounds[2] - win.bounds[0]) > 40) ? (win.bounds[2] - win.bounds[0]) : 350);
+        var H = (win.size && win.size[1] > 40) ? win.size[1] : ((win.bounds && (win.bounds[3] - win.bounds[1]) > 40) ? (win.bounds[3] - win.bounds[1]) : 650);
+        var padX = 8;
+        var innerW = Math.max(200, W - padX * 2);
+        isWideMode = (W >= 560);
+
+        // 1. Preview Canvas height
+        var previewH = (H < 380 || W < 220) ? 38 : clampNum(Math.round(H * 0.21), 88, 152);
+        previewCanvas.bounds = [0, 0, W, previewH];
+        previewCanvas.size = [W, previewH];
+        previewCanvas.preferredSize = [W, previewH];
+
+        // 2. Tab Bar (hidden in wide mode, 1-row >= 370px, 2-row < 370px)
+        var tabBarH = 0;
+        if (isWideMode) {
+            tabBar.visible = false;
+            tabBar.bounds = [0, previewH, W, previewH];
+        } else {
+            tabBar.visible = true;
+            var btnGap = 4;
+            var btnH = 26;
+            if (innerW >= 370) {
+                tabBarH = btnH + 10;
+                tabBar.bounds = [0, previewH, W, previewH + tabBarH];
+                var bw5 = Math.floor((innerW - btnGap * 4) / 5);
+                var x5 = padX;
+                for (var i5 = 0; i5 < 5; i5++) {
+                    var thisW5 = (i5 === 4) ? (W - padX - x5) : bw5;
+                    tabButtons[i5].bounds = [x5, 5, x5 + thisW5, 5 + btnH];
+                    tabButtons[i5].size = [thisW5, btnH];
+                    x5 += thisW5 + btnGap;
+                }
+            } else {
+                tabBarH = btnH * 2 + 14;
+                tabBar.bounds = [0, previewH, W, previewH + tabBarH];
+                var bw3 = Math.floor((innerW - btnGap * 2) / 3);
+                var x3 = padX;
+                for (var i3 = 0; i3 < 3; i3++) {
+                    var w3 = (i3 === 2) ? (W - padX - x3) : bw3;
+                    tabButtons[i3].bounds = [x3, 5, x3 + w3, 5 + btnH];
+                    tabButtons[i3].size = [w3, btnH];
+                    x3 += w3 + btnGap;
+                }
+                var bw2 = Math.floor((innerW - btnGap) / 2);
+                tabButtons[3].bounds = [padX, 5 + btnH + 4, padX + bw2, 5 + btnH * 2 + 4];
+                tabButtons[3].size = [bw2, btnH];
+                var w2r = innerW - bw2 - btnGap;
+                tabButtons[4].bounds = [padX + bw2 + btnGap, 5 + btnH + 4, padX + bw2 + btnGap + w2r, 5 + btnH * 2 + 4];
+                tabButtons[4].size = [w2r, btnH];
+            }
+        }
+
+        // 3. Bottom Bar
+        var bottomH = 44;
+        var bottomY = Math.max(previewH + tabBarH + 40, H - bottomH);
+        bottomBar.bounds = [0, bottomY, W, bottomY + bottomH];
+        var genW = Math.max(90, Math.round(innerW * 0.48));
+        var smW = Math.max(48, Math.floor((innerW - genW - 12) / 2));
+        btnGenerate.bounds = [padX, 6, padX + genW, 36]; btnGenerate.size = [genW, 30];
+        btnUpdate.bounds = [padX + genW + 6, 6, padX + genW + 6 + smW, 36]; btnUpdate.size = [smW, 30];
+        var rstW = Math.max(46, innerW - genW - smW - 12);
+        btnReset.bounds = [padX + genW + smW + 12, 6, padX + genW + smW + 12 + rstW, 36]; btnReset.size = [rstW, 30];
+
+        // 4. Body Viewport & Tab Layouts
+        var bodyY = previewH + tabBarH;
+        var bodyH = Math.max(40, bottomY - bodyY);
+        var sbW = 14;
+        var vpW = Math.max(180, innerW - sbW - 4);
+        bodyHost.bounds = [padX, bodyY, W - padX, bodyY + bodyH];
+
+        var contentH = 0;
+        var tabKeys = ["setup", "cursor", "frame", "webcam", "captions"];
+        if (isWideMode) {
+            var colGap = 12;
+            var colW = Math.max(250, Math.floor((vpW - colGap) / 2));
+            for (var wk = 0; wk < tabKeys.length; wk++) {
+                var tg = allTabs[tabKeys[wk]];
+                tg.group.visible = true;
+                tg.layout(colW);
+                try { tg.group.layout.layout(true); } catch (eLW) {}
+                tg.group.bounds = [0, 0, colW, Math.max(160, tg.group.preferredSize[1] || 280)];
+            }
+            var leftH = (setupTab.group.preferredSize[1] || 360) + (webcamTab.group.preferredSize[1] || 380) + 16;
+            var rightH = (cursorTab.group.preferredSize[1] || 200) + (frameTab.group.preferredSize[1] || 250) + (captionsTab.group.preferredSize[1] || 440) + 28;
+            contentH = Math.max(leftH, rightH);
+        } else {
+            for (var nk = 0; nk < tabKeys.length; nk++) {
+                allTabs[tabKeys[nk]].group.visible = (tabKeys[nk] === activeTabId);
+            }
+            var act = allTabs[activeTabId];
+            act.layout(vpW);
+            try { act.group.layout.layout(true); } catch (eLN) {}
+            contentH = Math.max(160, act.group.preferredSize[1] || 320);
+            act.group.bounds = [0, 0, vpW, contentH];
+        }
+
+        // Reclaim scrollbar width if content fits
+        var needsScroll = (contentH > bodyH + 4);
+        var finalVpW = needsScroll ? vpW : innerW;
+        if (!needsScroll && !isWideMode) {
+            var actFit = allTabs[activeTabId];
+            actFit.layout(finalVpW);
+            try { actFit.group.layout.layout(true); } catch (eLF) {}
+            actFit.group.bounds = [0, 0, finalVpW, Math.max(160, actFit.group.preferredSize[1] || 320)];
+        }
+        scrollViewport.bounds = [0, 0, finalVpW, bodyH];
+        scrollViewport.size = [finalVpW, bodyH];
+        vScrollBar.visible = needsScroll;
+        if (needsScroll) {
+            vScrollBar.bounds = [finalVpW + 4, 0, finalVpW + 4 + sbW, bodyH];
+            maxScrollY = Math.max(0, contentH - bodyH);
+            vScrollBar.minvalue = 0;
+            vScrollBar.maxvalue = maxScrollY;
+            currentScrollY = clampNum(currentScrollY, 0, maxScrollY);
+            vScrollBar.value = currentScrollY;
+        } else {
+            maxScrollY = 0;
+            currentScrollY = 0;
+        }
+        applyScrollPosition();
+        redrawPreview();
+    }
+    helpers.layoutResponsive = layoutResponsive;
+
+    win.onResizing = win.onResize = function () { layoutResponsive(); };
+    win._layoutResponsive = layoutResponsive;
+    win._selectTab = selectTab;
+    win._refs = refs;
+    win._state = state;
+    win._gatherOptions = gatherOptions;
+    win._captionsTab = captionsTab;
+
+    layoutResponsive();
+    if (win instanceof Window) { win.center(); win.show(); }
+    return win;
+}

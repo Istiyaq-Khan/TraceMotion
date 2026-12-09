@@ -117,9 +117,9 @@ echo [3/3] Compiling and linking tracemotion-obs.dll (C++20 Release)...
 if not exist "build" mkdir "build"
 
 cl.exe /nologo /LD /std:c++20 /O2 /EHsc /utf-8 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /Iinclude /Ideps\obs\include ^
-    src\main.cpp src\telemetry_worker.cpp ^
+    src\main.cpp src\telemetry_worker.cpp src\webcam_recorder.cpp ^
     /Febuild\tracemotion-obs.dll /Fobuild\ ^
-    /link /nologo /LIBPATH:deps\obs\lib obs.lib obs-frontend-api.lib winmm.lib user32.lib gdi32.lib ole32.lib oleaut32.lib
+    /link /nologo /LIBPATH:deps\obs\lib obs.lib obs-frontend-api.lib winmm.lib user32.lib gdi32.lib ole32.lib oleaut32.lib mf.lib mfplat.lib mfreadwrite.lib mfuuid.lib
 
 if %ERRORLEVEL% neq 0 (
     echo.

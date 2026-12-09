@@ -1,0 +1,273 @@
+/**
+ * TraceMotion Module: Lucide Icons (2x PNG + Vector ScriptUIGraphics Fallback) & Geometry Drawing
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+var _tmIconCache = {};
+
+function getLucideIconImage(iconName, variant) {
+    var v = variant || "slate";
+    var cacheKey = iconName + "_" + v;
+    if (_tmIconCache[cacheKey] !== undefined) {
+        return _tmIconCache[cacheKey];
+    }
+    var iconFile = resolveAssetFile("icons", [cacheKey + ".png"]);
+    if (iconFile && iconFile.exists) {
+        try {
+            var img = ScriptUI.newImage(iconFile);
+            _tmIconCache[cacheKey] = img;
+            return img;
+        } catch (eImg) {}
+    }
+    _tmIconCache[cacheKey] = null;
+    return null;
+}
+
+function drawLucideIconVectorFallback(g, iconName, x, y, sz, rgba) {
+    var s = sz / 24.0;
+    var pen = g.newPen(g.PenType.SOLID_COLOR, rgba, Math.max(1.2, 1.8 * s));
+    function line(x1, y1, x2, y2) {
+        g.newPath();
+        g.moveTo(x + x1 * s, y + y1 * s);
+        g.lineTo(x + x2 * s, y + y2 * s);
+        g.strokePath(pen);
+    }
+    if (iconName === "sliders-horizontal") {
+        line(3, 6, 21, 6); line(3, 12, 21, 12); line(3, 18, 21, 18);
+        line(15, 4, 15, 8); line(9, 10, 9, 14); line(16, 16, 16, 20);
+    } else if (iconName === "mouse-pointer-2") {
+        g.newPath();
+        g.moveTo(x + 5 * s, y + 4 * s);
+        g.lineTo(x + 19 * s, y + 10 * s);
+        g.lineTo(x + 13 * s, y + 13 * s);
+        g.lineTo(x + 10 * s, y + 19 * s);
+        g.closePath();
+        g.strokePath(pen);
+    } else if (iconName === "frame") {
+        line(2, 6, 22, 6); line(2, 18, 22, 18); line(6, 2, 6, 22); line(18, 2, 18, 22);
+    } else if (iconName === "video") {
+        drawRoundedRectPath(g, x + 2 * s, y + 6 * s, 14 * s, 12 * s, 2 * s);
+        g.strokePath(pen);
+        g.newPath();
+        g.moveTo(x + 16 * s, y + 10 * s); g.lineTo(x + 22 * s, y + 7 * s);
+        g.lineTo(x + 22 * s, y + 17 * s); g.lineTo(x + 16 * s, y + 14 * s);
+        g.closePath();
+        g.strokePath(pen);
+    } else if (iconName === "captions") {
+        drawRoundedRectPath(g, x + 3 * s, y + 5 * s, 18 * s, 14 * s, 2 * s);
+        g.strokePath(pen);
+        line(7, 11, 10, 11); line(13, 11, 17, 11);
+        line(7, 15, 11, 15); line(14, 15, 17, 15);
+    } else if (iconName === "download") {
+        line(12, 3, 12, 15); line(7, 10, 12, 15); line(17, 10, 12, 15);
+        line(4, 19, 20, 19);
+    } else if (iconName === "trash-2") {
+        line(3, 6, 21, 6);
+        drawRoundedRectPath(g, x + 6 * s, y + 6 * s, 12 * s, 14 * s, 1.5 * s);
+        g.strokePath(pen);
+        line(10, 10, 10, 16); line(14, 10, 14, 16);
+    } else if (iconName === "circle") {
+        g.ellipsePath(x + 3 * s, y + 3 * s, 18 * s, 18 * s);
+        g.strokePath(pen);
+    } else if (iconName === "squircle") {
+        drawSquirclePath(g, x + 3 * s, y + 3 * s, 18 * s, 18 * s, 6 * s);
+        g.strokePath(pen);
+    } else if (iconName === "square") {
+        g.rectPath(x + 3 * s, y + 3 * s, 18 * s, 18 * s);
+        g.strokePath(pen);
+    } else if (iconName === "rectangle-horizontal" || iconName === "pill") {
+        drawRoundedRectPath(g, x + 2 * s, y + 6 * s, 20 * s, 12 * s, iconName === "pill" ? 6 * s : 2.5 * s);
+        g.strokePath(pen);
+    } else if (iconName === "check-circle-2") {
+        g.ellipsePath(x + 2 * s, y + 2 * s, 20 * s, 20 * s);
+        g.strokePath(pen);
+        line(8, 12, 11, 15); line(11, 15, 16, 9);
+    } else if (iconName === "alert-circle") {
+        g.ellipsePath(x + 2 * s, y + 2 * s, 20 * s, 20 * s);
+        g.strokePath(pen);
+        line(12, 7, 12, 13); line(12, 16, 12, 17);
+    } else {
+        g.ellipsePath(x + 5 * s, y + 5 * s, 14 * s, 14 * s);
+        g.strokePath(pen);
+    }
+}
+
+function drawLucideIcon(g, iconName, x, y, sz, variant, fallbackRgba) {
+    var img = getLucideIconImage(iconName, variant || "white");
+    if (img) {
+        try {
+            g.drawImage(img, Math.round(x), Math.round(y), Math.round(sz), Math.round(sz));
+            return true;
+        } catch (eDraw) {}
+    }
+    drawLucideIconVectorFallback(g, iconName, x, y, sz, fallbackRgba || [1.0, 1.0, 1.0, 1.0]);
+    return false;
+}
+
+// =========================================================================
+// Vertically Centered Text & Rounded / Superellipse Squircle Path Helpers
+// =========================================================================
+function computeCenteredTextPosition(metrics, boxX, boxY, boxW, boxH, hAlign, isMacOs) {
+    var tw = (metrics && metrics[0] !== undefined) ? metrics[0] : 0;
+    var th = (metrics && metrics[1] !== undefined) ? metrics[1] : 14;
+    var tx;
+    if (hAlign === "left") {
+        tx = Math.round(boxX);
+    } else if (hAlign === "right") {
+        tx = Math.max(boxX, Math.round(boxX + boxW - tw));
+    } else {
+        tx = Math.max(boxX + 2, Math.round(boxX + (boxW - tw) * 0.5));
+    }
+    var inkCenterRatio = isMacOs ? 0.54 : 0.70;
+    var ty = Math.round(boxY + (boxH * 0.5) - (th * inkCenterRatio));
+    return [tx, ty];
+}
+
+function drawCenteredText(g, text, pen, boxX, boxY, boxW, boxH, font, hAlign) {
+    var m = g.measureString(text, font);
+    var isMac = (typeof $.os !== "undefined" && String($.os).indexOf("Mac") >= 0);
+    var pos = computeCenteredTextPosition(m, boxX, boxY, boxW, boxH, hAlign, isMac);
+    g.drawString(text, pen, pos[0], pos[1], font);
+}
+
+function drawRoundedRectPath(g, x, y, w, h, r) {
+    var rad = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+    g.newPath();
+    if (rad < 1) {
+        g.moveTo(x, y); g.lineTo(x + w, y); g.lineTo(x + w, y + h); g.lineTo(x, y + h); g.closePath();
+        return;
+    }
+    var k = rad * 0.42;
+    g.moveTo(x + rad, y);
+    g.lineTo(x + w - rad, y);
+    g.lineTo(x + w - k, y + k * 0.35);
+    g.lineTo(x + w - k * 0.35, y + k);
+    g.lineTo(x + w, y + rad);
+    g.lineTo(x + w, y + h - rad);
+    g.lineTo(x + w - k * 0.35, y + h - k);
+    g.lineTo(x + w - k, y + h - k * 0.35);
+    g.lineTo(x + w - rad, y + h);
+    g.lineTo(x + rad, y + h);
+    g.lineTo(x + k, y + h - k * 0.35);
+    g.lineTo(x + k * 0.35, y + h - k);
+    g.lineTo(x, y + h - rad);
+    g.lineTo(x, y + rad);
+    g.lineTo(x + k * 0.35, y + k);
+    g.lineTo(x + k, y + k * 0.35);
+    g.closePath();
+}
+
+// 1:1 Recordly Superellipse Squircle (n = 4.5, 10 segments/corner)
+var SQUIRCLE_EXPONENT = 4.5;
+
+function computeSquirclePoints(x, y, width, height, radius, segmentsPerCorner) {
+    if (width <= 0 || height <= 0) return [];
+    var clampedR = clampNum(radius, 0, Math.min(width, height) / 2.0);
+    if (clampedR <= 0.5) {
+        return [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+    }
+    var segs = segmentsPerCorner || 10;
+    var exp = 2.0 / SQUIRCLE_EXPONENT;
+    var pts = [[x + clampedR, y]];
+    var corners = [
+        { cx: x + width - clampedR, cy: y + clampedR, a0: -Math.PI / 2.0, a1: 0.0 },
+        { cx: x + width - clampedR, cy: y + height - clampedR, a0: 0.0, a1: Math.PI / 2.0 },
+        { cx: x + clampedR, cy: y + height - clampedR, a0: Math.PI / 2.0, a1: Math.PI },
+        { cx: x + clampedR, cy: y + clampedR, a0: Math.PI, a1: Math.PI * 1.5 }
+    ];
+    for (var c = 0; c < corners.length; c++) {
+        var cn = corners[c];
+        for (var i = 1; i <= segs; i++) {
+            var angle = cn.a0 + (cn.a1 - cn.a0) * (i / segs);
+            var cs = Math.cos(angle);
+            var sn = Math.sin(angle);
+            var signC = cs < 0 ? -1 : (cs > 0 ? 1 : 0);
+            var signS = sn < 0 ? -1 : (sn > 0 ? 1 : 0);
+            pts.push([
+                cn.cx + signC * clampedR * Math.pow(Math.abs(cs), exp),
+                cn.cy + signS * clampedR * Math.pow(Math.abs(sn), exp)
+            ]);
+        }
+    }
+    return pts;
+}
+
+function drawSquirclePath(g, x, y, w, h, r) {
+    var pts = computeSquirclePoints(x, y, w, h, r, 8);
+    if (pts.length === 0) return;
+    g.newPath();
+    g.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < pts.length; i++) {
+        g.lineTo(pts[i][0], pts[i][1]);
+    }
+    g.closePath();
+}
+
+/**
+ * Owner-drawn Accessible Button with Lucide Icon + Label (WCAG 2.2 AA contrast & focus cues)
+ */
+function createLucideButton(parent, bounds, label, iconName, styleOpts) {
+    var opts = styleOpts || {};
+    var btn = parent.add("button", bounds, "");
+    btn._label = label;
+    btn._iconName = iconName || "";
+    btn._tone = opts.tone || "secondary"; // primary | secondary | danger | active
+    btn._active = !!opts.active;
+    if (opts.helpTip) btn.helpTip = opts.helpTip;
+
+    btn.onDraw = function () {
+        try {
+            var g = this.graphics;
+            var w = (this.size && this.size[0] > 8) ? this.size[0] : (this.bounds ? (this.bounds[2] - this.bounds[0]) : 90);
+            var h = (this.size && this.size[1] > 8) ? this.size[1] : (this.bounds ? (this.bounds[3] - this.bounds[1]) : 26);
+            var isDisabled = (this.enabled === false);
+            var fillCol, borderCol, txtCol, iconVariant;
+
+            if (isDisabled) {
+                fillCol = [0.135, 0.142, 0.168, 1.0];
+                borderCol = [1.0, 1.0, 1.0, 0.08];
+                txtCol = [0.48, 0.52, 0.60, 1.0];
+                iconVariant = "slate";
+            } else if (this._tone === "primary" || this._active) {
+                fillCol = [0.145, 0.388, 0.922, 1.0];
+                borderCol = [0.42, 0.68, 1.0, 1.0];
+                txtCol = [1.0, 1.0, 1.0, 1.0];
+                iconVariant = "white";
+            } else if (this._tone === "danger") {
+                fillCol = [0.45, 0.12, 0.14, 1.0];
+                borderCol = [0.94, 0.36, 0.38, 0.85];
+                txtCol = [1.0, 0.88, 0.88, 1.0];
+                iconVariant = "danger";
+            } else {
+                fillCol = [0.165, 0.175, 0.205, 1.0];
+                borderCol = [1.0, 1.0, 1.0, 0.16];
+                txtCol = [0.88, 0.91, 0.96, 1.0];
+                iconVariant = "slate";
+            }
+
+            drawRoundedRectPath(g, 0, 0, w - 1, h - 1, 5);
+            g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, fillCol));
+            drawRoundedRectPath(g, 0, 0, w - 1, h - 1, 5);
+            g.strokePath(g.newPen(g.PenType.SOLID_COLOR, borderCol, 1));
+
+            var fnt = opts.font || g.font;
+            var textStr = this._label || "";
+            var hasIcon = !!this._iconName && w >= 42;
+            var iconSz = (h >= 30) ? 14 : 12;
+            var gap = (hasIcon && textStr.length > 0) ? 5 : 0;
+            var tm = textStr.length > 0 ? g.measureString(textStr, fnt) : [0, 14];
+            var totalContentW = (hasIcon ? iconSz : 0) + gap + tm[0];
+            var startX = Math.max(5, Math.round((w - totalContentW) * 0.5));
+
+            if (hasIcon) {
+                drawLucideIcon(g, this._iconName, startX, Math.round((h - iconSz) * 0.5), iconSz, iconVariant, txtCol);
+            }
+            if (textStr.length > 0) {
+                var tx0 = hasIcon ? (startX + iconSz + gap) : 0;
+                var availW = hasIcon ? Math.max(18, w - tx0 - 4) : w;
+                drawCenteredText(g, textStr, g.newPen(g.PenType.SOLID_COLOR, txtCol, 1), tx0, 0, availW, h, fnt, hasIcon ? "left" : "center");
+            }
+        } catch (eBtn) {}
+    };
+    return btn;
+}

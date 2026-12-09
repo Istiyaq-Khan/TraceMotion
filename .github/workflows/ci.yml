@@ -29,3 +29,9 @@ jobs:
 
       - name: Test Zoom-Compensated Straight-Line Math
         run: node scripts/test_zoom_math.js
+
+      - name: Test 1:1 Recordly Webcam Math & Squircle Parity
+        run: node scripts/test_webcam_math.js
+
+      - name: Test Dual-Runtime AI Auto-Captions Math & Model Registry
+        run: node scripts/test_captions_pipeline.js

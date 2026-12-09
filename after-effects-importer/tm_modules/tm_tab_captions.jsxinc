@@ -1,0 +1,536 @@
+/**
+ * TraceMotion Module: Captions Tab (Dual-Runtime Local AI [NVIDIA Parakeet + Whisper],
+ * Cloud API Providers, Download -> Delete Model Manager & 1:1 Recordly Caption Styling)
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+var _tmActiveJobPollState = null;
+
+function pollCaptionWorkerJob() {
+    if (!_tmActiveJobPollState) return;
+    var job = _tmActiveJobPollState;
+    var txt = readTextFileSafe(job.statusFile);
+    if (txt) {
+        try {
+            var data = JSONParser.parse(txt);
+            if (data) {
+                if (typeof job.onProgress === "function") job.onProgress(data);
+                if (data.status === "done" || data.status === "error") {
+                    _tmActiveJobPollState = null;
+                    if (typeof job.onComplete === "function") job.onComplete(data);
+                    return;
+                }
+            }
+        } catch (eP) {}
+    }
+    job.ticks++;
+    if (job.ticks > 3600) {
+        _tmActiveJobPollState = null;
+        if (typeof job.onComplete === "function") job.onComplete({ status: "error", message: "Operation timed out." });
+        return;
+    }
+    try {
+        if (typeof app !== "undefined" && typeof app.scheduleTask === "function") {
+            app.scheduleTask("if ($.global.TraceMotion && $.global.TraceMotion._pollCaptionJob) { $.global.TraceMotion._pollCaptionJob(); }", 450, false);
+        }
+    } catch (eSch) {}
+}
+
+function launchCaptionWorkerAction(action, argsObj, onProgress, onComplete) {
+    if (!canRunSystemCommands()) {
+        if (typeof onComplete === "function") {
+            onComplete({ status: "error", message: "Enable 'Allow Scripts to Write Files and Access Network' in AE Preferences > Scripting & Expressions." });
+        }
+        return false;
+    }
+    var psScript = resolveBackendScriptFile("tm_captions_cli.ps1");
+    if (!psScript || !psScript.exists) {
+        if (typeof onComplete === "function") {
+            onComplete({ status: "error", message: "Missing tm_backend/tm_captions_cli.ps1 next to TraceMotionImporter.jsx." });
+        }
+        return false;
+    }
+    var jobId = "job_" + (new Date().getTime()) + "_" + Math.floor(Math.random() * 10000);
+    var statusDir = getTraceMotionDataDir() + "/status";
+    var statusFile = new File(statusDir + "/" + jobId + ".json");
+    var payloadFile = new File(statusDir + "/" + jobId + "_req.json");
+    argsObj.action = action;
+    argsObj.statusPath = statusFile.fsName;
+    argsObj.modelsRoot = getSttModelsRootDir();
+    argsObj.dataRoot = getTraceMotionDataDir();
+    writeTextFileSafe(payloadFile, JSONParser.stringify(argsObj));
+    writeTextFileSafe(statusFile, JSONParser.stringify({ status: "running", progress: 2, message: "Starting " + action + "..." }));
+
+    var escapedPs = psScript.fsName.replace(/'/g, "''");
+    var escapedPayload = payloadFile.fsName.replace(/'/g, "''");
+    var cmd = 'powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process powershell -WindowStyle Hidden -ArgumentList \'-NoProfile\',\'-ExecutionPolicy\',\'Bypass\',\'-File\',\'' + escapedPs + '\',\'-RequestFile\',\'' + escapedPayload + '\'"';
+    try {
+        system.callSystem(cmd);
+    } catch (eSys) {
+        if (typeof onComplete === "function") onComplete({ status: "error", message: "Failed to launch backend: " + eSys.toString() });
+        return false;
+    }
+
+    _tmActiveJobPollState = { statusFile: statusFile, ticks: 0, onProgress: onProgress, onComplete: onComplete };
+    if (typeof app !== "undefined" && typeof app.scheduleTask === "function") {
+        app.scheduleTask("if ($.global.TraceMotion && $.global.TraceMotion._pollCaptionJob) { $.global.TraceMotion._pollCaptionJob(); }", 450, false);
+    }
+    return true;
+}
+
+function buildCaptionsTab(ui) {
+    var st = ui.state;
+    var h = ui.helpers;
+    var tabCaptions = ui.scrollViewport.add("group", [0, 0, 314, 520]);
+    tabCaptions.orientation = "column";
+    tabCaptions.alignChildren = ["fill", "top"];
+    tabCaptions.spacing = 6;
+    tabCaptions.margins = [0, 2, 0, 8];
+    tabCaptions.visible = false;
+
+    // 1. Engine & Local Model Manager Card (Download -> Progress -> Delete Lifecycle)
+    var engCard = tabCaptions.add("panel", undefined, undefined, { borderStyle: "gray" });
+    engCard.orientation = "column";
+    engCard.alignChildren = ["fill", "top"];
+    engCard.spacing = 5;
+    engCard.margins = 8;
+
+    var capTopRow = engCard.add("group");
+    capTopRow.orientation = "row"; capTopRow.alignChildren = ["left", "center"];
+    var chkCapEnable = capTopRow.add("checkbox", undefined, "Enable AI Auto-Captions");
+    chkCapEnable.value = st.capEnabled;
+    chkCapEnable.onClick = function () { st.capEnabled = chkCapEnable.value; savePref("capEnabled", st.capEnabled); h.redrawPreview(); };
+
+    var capCueBadge = capTopRow.add("statictext", undefined, "0 cues");
+    capCueBadge.alignment = ["right", "center"];
+    try { capCueBadge.graphics.font = ui.fonts.reg9; } catch (e) {}
+    try { capCueBadge.graphics.foregroundColor = capCueBadge.graphics.newPen(capCueBadge.graphics.PenType.SOLID_COLOR, [0.42, 0.72, 1.0, 1.0], 1); } catch (e) {}
+
+    var engLbl = engCard.add("statictext", undefined, "Transcription Engine");
+    try { engLbl.graphics.font = ui.fonts.bold10; } catch (e) {}
+
+    var engineLabels = ["Local: NVIDIA Parakeet (CPU Fast)", "Local: Whisper.cpp (GPU / High RAM)", "Cloud API (NIM / OpenAI / Groq / Custom)"];
+    var engineIds = ["parakeet", "whisper", "cloud"];
+    var engDropdown = engCard.add("dropdownlist", undefined, engineLabels);
+    var initEngIdx = 0;
+    for (var ei = 0; ei < engineIds.length; ei++) { if (engineIds[ei] === st.capRuntime) { initEngIdx = ei; break; } }
+    engDropdown.selection = initEngIdx;
+
+    // Local Model Group (visible when parakeet or whisper)
+    var localGrp = engCard.add("group");
+    localGrp.orientation = "column"; localGrp.alignChildren = ["fill", "top"]; localGrp.spacing = 5;
+
+    var modelDropdown = localGrp.add("dropdownlist", undefined, []);
+    var modelStatusTxt = localGrp.add("statictext", undefined, "Checking local model files...");
+    try { modelStatusTxt.graphics.font = ui.fonts.reg9; } catch (e) {}
+
+    var modelActionBtn = createLucideButton(localGrp, [0, 0, 260, 28], "Download Model", "download", {
+        tone: "primary", font: ui.fonts.tabBold,
+        helpTip: "Download local AI model or delete it from disk to reclaim space"
+    });
+    var progressBar = localGrp.add("progressbar", [0, 0, 260, 8], 0, 100);
+    progressBar.visible = false;
+
+    // Cloud API Group (visible when cloud)
+    var cloudGrp = engCard.add("group");
+    cloudGrp.orientation = "column"; cloudGrp.alignChildren = ["fill", "top"]; cloudGrp.spacing = 4;
+
+    var cloudProvNames = [];
+    for (var cp = 0; cp < STT_CLOUD_PROVIDERS.length; cp++) cloudProvNames.push(STT_CLOUD_PROVIDERS[cp].label);
+    var cloudProvDrop = cloudGrp.add("dropdownlist", undefined, cloudProvNames);
+    var initCpIdx = 0;
+    for (var cpi = 0; cpi < STT_CLOUD_PROVIDERS.length; cpi++) { if (STT_CLOUD_PROVIDERS[cpi].id === st.capCloudProvider) { initCpIdx = cpi; break; } }
+    cloudProvDrop.selection = initCpIdx;
+
+    var cloudUrlInput = cloudGrp.add("edittext", undefined, st.capCloudUrl || getCloudProviderById(st.capCloudProvider).baseUrl);
+    cloudUrlInput.preferredSize.height = 22;
+    cloudUrlInput.helpTip = "Cloud transcription API endpoint URL";
+
+    var cloudModelInput = cloudGrp.add("edittext", undefined, st.capCloudModel || getCloudProviderById(st.capCloudProvider).defaultModel);
+    cloudModelInput.preferredSize.height = 22;
+    cloudModelInput.helpTip = "Cloud model ID (e.g. nvidia/parakeet-tdt-0.6b-v2, whisper-1, whisper-large-v3-turbo)";
+
+    var cloudKeyInput = cloudGrp.add("edittext", undefined, loadCloudApiKey(st.capCloudProvider), { noecho: true });
+    cloudKeyInput.preferredSize.height = 22;
+    cloudKeyInput.helpTip = "API Key (stored locally in %LOCALAPPDATA%/TraceMotion/secrets.json, never in AE projects)";
+
+    cloudProvDrop.onChange = function () {
+        var idx = cloudProvDrop.selection ? cloudProvDrop.selection.index : 0;
+        var prov = STT_CLOUD_PROVIDERS[idx] || STT_CLOUD_PROVIDERS[0];
+        st.capCloudProvider = prov.id;
+        st.capCloudUrl = prov.baseUrl;
+        st.capCloudModel = prov.defaultModel;
+        cloudUrlInput.text = prov.baseUrl;
+        cloudModelInput.text = prov.defaultModel;
+        cloudKeyInput.text = loadCloudApiKey(prov.id);
+        savePref("capCloudProvider", prov.id);
+        savePref("capCloudUrl", prov.baseUrl);
+        savePref("capCloudModel", prov.defaultModel);
+    };
+    cloudUrlInput.onChange = function () { st.capCloudUrl = trimStr(cloudUrlInput.text); savePref("capCloudUrl", st.capCloudUrl); };
+    cloudModelInput.onChange = function () { st.capCloudModel = trimStr(cloudModelInput.text); savePref("capCloudModel", st.capCloudModel); };
+    cloudKeyInput.onChange = function () { saveCloudApiKey(st.capCloudProvider, trimStr(cloudKeyInput.text)); };
+
+    // Language + Action Row (Generate / Import SRT-JSON / Clear)
+    var langRow = engCard.add("group");
+    langRow.orientation = "row"; langRow.alignChildren = ["fill", "center"]; langRow.spacing = 6;
+    var langLbl = langRow.add("statictext", undefined, "Language:"); langLbl.preferredSize.width = 62;
+    var langLabels = [];
+    for (var li = 0; li < CAPTION_LANGUAGES.length; li++) langLabels.push(CAPTION_LANGUAGES[li].label);
+    var langDrop = langRow.add("dropdownlist", undefined, langLabels);
+    var initLIdx = 0;
+    for (var li2 = 0; li2 < CAPTION_LANGUAGES.length; li2++) { if (CAPTION_LANGUAGES[li2].id === st.capLanguage) { initLIdx = li2; break; } }
+    langDrop.selection = initLIdx;
+    langDrop.onChange = function () {
+        var sel = langDrop.selection ? langDrop.selection.index : 0;
+        st.capLanguage = CAPTION_LANGUAGES[sel].id;
+        savePref("capLanguage", st.capLanguage);
+    };
+
+    var btnGenCap = createLucideButton(engCard, [0, 0, 260, 28], "Generate Captions", "sparkles", {
+        tone: "primary", font: ui.fonts.tabBold,
+        helpTip: "Extract audio and transcribe word-level timestamps using selected engine"
+    });
+
+    var capIoRow = engCard.add("group");
+    capIoRow.orientation = "row"; capIoRow.spacing = 4;
+    var btnImpCap = createLucideButton(capIoRow, [0, 0, 128, 24], "Import SRT/JSON", "folder-open", {
+        font: ui.fonts.tabReg, helpTip: "Load existing .captions.json or .srt subtitle file"
+    });
+    var btnClrCap = createLucideButton(capIoRow, [0, 0, 128, 24], "Clear", "trash-2", {
+        font: ui.fonts.tabReg, helpTip: "Clear loaded caption cues"
+    });
+
+    // Model Dropdown & Download -> Delete State Machine
+    var currentRuntimeModels = [];
+    var isBusyJob = false;
+
+    function refreshModelButtonState() {
+        var isCloud = (st.capRuntime === "cloud");
+        localGrp.visible = !isCloud;
+        localGrp.maximumSize.height = isCloud ? 0 : 1000;
+        cloudGrp.visible = isCloud;
+        cloudGrp.maximumSize.height = isCloud ? 1000 : 0;
+
+        if (isCloud) {
+            btnGenCap.enabled = !isBusyJob;
+            try { btnGenCap.notify("onDraw"); } catch (eD) {}
+            return;
+        }
+        var m = getSttModelById(st.capLocalModelId);
+        var downloaded = isLocalSttModelDownloaded(m.id);
+        st._capModelDownloaded = downloaded;
+
+        if (isBusyJob) {
+            modelActionBtn.enabled = false;
+            btnGenCap.enabled = false;
+        } else if (downloaded) {
+            modelActionBtn.enabled = true;
+            modelActionBtn._label = "Delete Model (" + m.sizeLabel + ")";
+            modelActionBtn._iconName = "trash-2";
+            modelActionBtn._tone = "danger";
+            modelStatusTxt.text = "Ready on disk (" + m.sizeLabel + ") — ready to transcribe";
+            try { modelStatusTxt.graphics.foregroundColor = modelStatusTxt.graphics.newPen(modelStatusTxt.graphics.PenType.SOLID_COLOR, [0.35, 0.85, 0.58, 1], 1); } catch (eC) {}
+            btnGenCap.enabled = true;
+        } else {
+            modelActionBtn.enabled = true;
+            modelActionBtn._label = "Download Model (" + m.sizeLabel + ")";
+            modelActionBtn._iconName = "download";
+            modelActionBtn._tone = "primary";
+            modelStatusTxt.text = "Not downloaded (" + m.sizeLabel + ") — download to enable";
+            try { modelStatusTxt.graphics.foregroundColor = modelStatusTxt.graphics.newPen(modelStatusTxt.graphics.PenType.SOLID_COLOR, [0.78, 0.82, 0.90, 1], 1); } catch (eC2) {}
+            btnGenCap.enabled = false;
+        }
+        try { modelActionBtn.notify("onDraw"); } catch (eM) {}
+        try { btnGenCap.notify("onDraw"); } catch (eG) {}
+    }
+
+    function populateLocalModels() {
+        currentRuntimeModels = getSttModelsForRuntime(st.capRuntime === "whisper" ? "whisper" : "parakeet");
+        if (typeof modelDropdown.removeAll === "function") modelDropdown.removeAll();
+        var selIdx = 0;
+        for (var i = 0; i < currentRuntimeModels.length; i++) {
+            modelDropdown.add("item", currentRuntimeModels[i].label + " [" + currentRuntimeModels[i].sizeLabel + "]");
+            if (currentRuntimeModels[i].id === st.capLocalModelId) selIdx = i;
+        }
+        if (currentRuntimeModels.length > 0) {
+            st.capLocalModelId = currentRuntimeModels[selIdx].id;
+            modelDropdown.selection = selIdx;
+        }
+        refreshModelButtonState();
+    }
+
+    engDropdown.onChange = function () {
+        var sel = engDropdown.selection ? engDropdown.selection.index : 0;
+        st.capRuntime = engineIds[sel];
+        savePref("capRuntime", st.capRuntime);
+        if (st.capRuntime !== "cloud") populateLocalModels();
+        else refreshModelButtonState();
+        h.layoutResponsive();
+    };
+
+    modelDropdown.onChange = function () {
+        if (!modelDropdown.selection) return;
+        var m = currentRuntimeModels[modelDropdown.selection.index];
+        if (m) {
+            st.capLocalModelId = m.id;
+            savePref("capLocalModelId", m.id);
+            refreshModelButtonState();
+        }
+    };
+
+    modelActionBtn.onClick = function () {
+        if (isBusyJob) return;
+        var m = getSttModelById(st.capLocalModelId);
+        if (isLocalSttModelDownloaded(m.id)) {
+            if (!confirm("Delete local model '" + m.label + "' (" + m.sizeLabel + ") from disk?\nYou can re-download it anytime.", false, "Confirm Model Deletion")) {
+                return;
+            }
+            isBusyJob = true;
+            modelStatusTxt.text = "Deleting " + m.id + "...";
+            refreshModelButtonState();
+            launchCaptionWorkerAction("delete-model", { modelId: m.id, runtime: m.runtime, relFolder: m.relFolder }, null, function (res) {
+                isBusyJob = false;
+                if (res && res.status === "error") alert("Delete failed: " + res.message, "TraceMotion Captions");
+                refreshModelButtonState();
+            });
+        } else {
+            isBusyJob = true;
+            progressBar.visible = true;
+            progressBar.value = 2;
+            modelActionBtn._label = "Downloading... 0%";
+            modelStatusTxt.text = "Downloading " + m.label + " (" + m.sizeLabel + ")...";
+            refreshModelButtonState();
+            h.layoutResponsive();
+            launchCaptionWorkerAction("download-model", {
+                modelId: m.id, runtime: m.runtime, relFolder: m.relFolder,
+                downloadUrl: m.downloadUrl || "", archiveUrl: m.archiveUrl || ""
+            }, function (prog) {
+                var pct = clampNum(parseInt(prog.progress, 10) || 0, 0, 100);
+                progressBar.value = pct;
+                modelActionBtn._label = "Downloading... " + pct + "%";
+                if (prog.message) modelStatusTxt.text = prog.message;
+                try { modelActionBtn.notify("onDraw"); } catch (eP) {}
+            }, function (res) {
+                isBusyJob = false;
+                progressBar.visible = false;
+                if (res && res.status === "error") {
+                    alert("Model download failed:\n" + (res.message || "Unknown error"), "TraceMotion Captions");
+                }
+                refreshModelButtonState();
+                h.layoutResponsive();
+            });
+        }
+    };
+
+    btnGenCap.onClick = function () {
+        if (isBusyJob) return;
+        if (!st.selectedVideoFile || !st.selectedVideoFile.exists) {
+            alert("Select a recording video on the Setup tab first before generating captions.", "TraceMotion Captions");
+            h.selectTab("setup");
+            return;
+        }
+        var outJsonPath = st.selectedVideoFile.fsName + ".captions.json";
+        var req = {
+            videoPath: st.selectedVideoFile.fsName,
+            outputJsonPath: outJsonPath,
+            runtime: st.capRuntime,
+            language: st.capLanguage
+        };
+        if (st.capRuntime === "cloud") {
+            var apiKey = trimStr(cloudKeyInput.text);
+            if (!apiKey) { alert("Enter an API key for " + st.capCloudProvider + " first.", "TraceMotion Captions"); return; }
+            saveCloudApiKey(st.capCloudProvider, apiKey);
+            req.cloudProvider = st.capCloudProvider;
+            req.cloudUrl = trimStr(cloudUrlInput.text);
+            req.cloudModel = trimStr(cloudModelInput.text);
+            req.apiKey = apiKey;
+        } else {
+            var m = getSttModelById(st.capLocalModelId);
+            if (!isLocalSttModelDownloaded(m.id)) {
+                alert("Download " + m.label + " first before generating captions.", "TraceMotion Captions");
+                return;
+            }
+            req.modelId = m.id;
+            req.relFolder = m.relFolder;
+            req.modelType = m.modelType || "whisper";
+        }
+        isBusyJob = true;
+        progressBar.visible = true;
+        progressBar.value = 5;
+        btnGenCap._label = "Transcribing...";
+        modelStatusTxt.text = "Extracting audio & transcribing...";
+        refreshModelButtonState();
+        h.layoutResponsive();
+        launchCaptionWorkerAction("transcribe", req, function (prog) {
+            progressBar.value = clampNum(parseInt(prog.progress, 10) || 10, 0, 100);
+            if (prog.message) modelStatusTxt.text = prog.message;
+        }, function (res) {
+            isBusyJob = false;
+            progressBar.visible = false;
+            btnGenCap._label = "Generate Captions";
+            if (res && res.status === "done") {
+                var outF = new File(outJsonPath);
+                if (outF.exists) {
+                    st.capFile = outF;
+                    st.capCues = loadCaptionCuesFromFile(outF);
+                    st.capEnabled = true;
+                    chkCapEnable.value = true;
+                    capCueBadge.text = st.capCues.length + " cues";
+                    savePref("capEnabled", true);
+                    h.redrawPreview();
+                }
+            } else {
+                alert("Transcription failed:\n" + ((res && res.message) || "Unknown error"), "TraceMotion Captions");
+            }
+            refreshModelButtonState();
+            h.layoutResponsive();
+        });
+    };
+
+    btnImpCap.onClick = function () {
+        var f = File.openDialog("Import Captions (.captions.json or .srt)", "Captions:*.json;*.srt;*.*");
+        if (f && f.exists) {
+            st.capFile = f;
+            st.capCues = loadCaptionCuesFromFile(f);
+            st.capEnabled = true;
+            chkCapEnable.value = true;
+            capCueBadge.text = st.capCues.length + " cues";
+            savePref("capEnabled", true);
+            h.redrawPreview();
+        }
+    };
+
+    btnClrCap.onClick = function () {
+        st.capFile = null;
+        st.capCues = [];
+        capCueBadge.text = "0 cues";
+        h.redrawPreview();
+    };
+
+    // 2. 1:1 Recordly Caption Animation & Style Card
+    var styleCard = tabCaptions.add("panel", undefined, undefined, { borderStyle: "gray" });
+    styleCard.orientation = "column"; styleCard.alignChildren = ["fill", "top"]; styleCard.spacing = 5; styleCard.margins = 8;
+
+    var stTitle = styleCard.add("statictext", undefined, "Recordly Caption Style & Animation");
+    try { stTitle.graphics.font = ui.fonts.bold10; } catch (e) {}
+
+    var animRow = styleCard.add("group");
+    animRow.orientation = "row"; animRow.alignChildren = ["fill", "center"]; animRow.spacing = 6;
+    var animLbl = animRow.add("statictext", undefined, "Animation:"); animLbl.preferredSize.width = 72;
+    var animLabels = ["Off (None)", "Fade (180ms)", "Rise (180ms)", "Pop (180ms)"];
+    var animIds = ["none", "fade", "rise", "pop"];
+    var animDrop = animRow.add("dropdownlist", undefined, animLabels);
+    var initAnIdx = 1;
+    for (var ai = 0; ai < animIds.length; ai++) { if (animIds[ai] === st.capAnimStyle) { initAnIdx = ai; break; } }
+    animDrop.selection = initAnIdx;
+    animDrop.onChange = function () { st.capAnimStyle = animIds[animDrop.selection ? animDrop.selection.index : 1]; savePref("capAnimStyle", st.capAnimStyle); };
+
+    var chkKinetic = styleCard.add("checkbox", undefined, "Kinetic Active Word Highlight (Parakeet Live)");
+    chkKinetic.value = st.capKineticHighlight;
+    chkKinetic.helpTip = "Uncheck for Recordly Classic uniform-block captions";
+    chkKinetic.onClick = function () { st.capKineticHighlight = chkKinetic.value; savePref("capKineticHighlight", st.capKineticHighlight); h.redrawPreview(); };
+
+    function makeCapSlider(labelText, initVal, minV, maxV, suffix, onSlide) {
+        var r = styleCard.add("group");
+        r.orientation = "row"; r.alignChildren = ["fill", "center"]; r.spacing = 6;
+        var l = r.add("statictext", undefined, labelText); l.preferredSize.width = 76;
+        var s = r.add("slider", undefined, initVal, minV, maxV); s.minimumSize = [40, 18];
+        var v = r.add("statictext", undefined, Math.round(initVal) + suffix); v.preferredSize.width = 38;
+        s.onChanging = function () { var val = Math.round(s.value); v.text = val + suffix; onSlide(val); h.redrawPreview(); };
+        return { row: r, lbl: l, sld: s, val: v };
+    }
+
+    var fsRow = makeCapSlider("Font Size:", st.capFontSize, 16, 72, "px", function (v) { st.capFontSize = v; savePref("capFontSize", v); });
+    var boRow = makeCapSlider("Bottom Off:", st.capBottomOffset, 0, 30, "%", function (v) { st.capBottomOffset = v; savePref("capBottomOffset", v); });
+    var mwRow = makeCapSlider("Max Width:", st.capMaxWidth, 40, 95, "%", function (v) { st.capMaxWidth = v; savePref("capMaxWidth", v); });
+    var mrRow = makeCapSlider("Max Rows:", st.capMaxRows, 1, 4, "", function (v) { st.capMaxRows = v; savePref("capMaxRows", v); });
+    var brRow = makeCapSlider("Box Radius:", st.capBoxRadius, 0, 40, "px", function (v) { st.capBoxRadius = v; savePref("capBoxRadius", v); });
+    var bgOpRow = makeCapSlider("BG Opacity:", Math.round(st.capBgOpacity * 100), 0, 100, "%", function (v) { st.capBgOpacity = v / 100.0; savePref("capBgOpacity", st.capBgOpacity.toFixed(2)); });
+
+    populateLocalModels();
+
+    ui.refs.tabCaptions = tabCaptions;
+    ui.refs.engDropdown = engDropdown;
+    ui.refs.modelDropdown = modelDropdown;
+    ui.refs.modelActionBtn = modelActionBtn;
+    ui.refs.btnGenCap = btnGenCap;
+
+    function layoutCapSld(obj, innerW) {
+        var lw = (innerW < 195) ? 66 : 76;
+        h.setCtrlBoxWidth(obj.row, innerW, 20);
+        h.setCtrlBoxWidth(obj.lbl, lw, 18);
+        h.setCtrlBoxWidth(obj.val, 38, 18);
+        h.setCtrlBoxWidth(obj.sld, Math.max(40, innerW - lw - 38 - 12), 18);
+    }
+
+    return {
+        group: tabCaptions,
+        refreshModelState: refreshModelButtonState,
+        onSidecars: function (sidecars) {
+            if (sidecars && sidecars.captionsFile && sidecars.captionsFile.exists) {
+                st.capFile = sidecars.captionsFile;
+                st.capCues = loadCaptionCuesFromFile(sidecars.captionsFile);
+                st.capEnabled = (st.capCues.length > 0);
+                chkCapEnable.value = st.capEnabled;
+                capCueBadge.text = st.capCues.length + " cues";
+                h.redrawPreview();
+            }
+        },
+        layout: function (safeW) {
+            var innerW = Math.max(100, safeW - 18);
+            h.setCtrlBoxWidth(engCard, safeW, undefined);
+            h.setCtrlBoxWidth(capTopRow, innerW, 20);
+            h.setCtrlBoxWidth(chkCapEnable, Math.max(80, innerW - 64), 18);
+            h.setCtrlBoxWidth(capCueBadge, 58, 16);
+            h.setCtrlBoxWidth(engLbl, innerW, 16);
+            h.setCtrlBoxWidth(engDropdown, innerW, 24);
+
+            var isCloud = (st.capRuntime === "cloud");
+            h.setCtrlBoxWidth(localGrp, innerW, isCloud ? 0 : undefined);
+            if (!isCloud) {
+                h.setCtrlBoxWidth(modelDropdown, innerW, 24);
+                h.setCtrlBoxWidth(modelStatusTxt, innerW, 16);
+                h.setCtrlBoxWidth(modelActionBtn, innerW, 28);
+                h.setCtrlBoxWidth(progressBar, innerW, progressBar.visible ? 8 : 0);
+            }
+            h.setCtrlBoxWidth(cloudGrp, innerW, isCloud ? undefined : 0);
+            if (isCloud) {
+                h.setCtrlBoxWidth(cloudProvDrop, innerW, 24);
+                h.setCtrlBoxWidth(cloudUrlInput, innerW, 22);
+                h.setCtrlBoxWidth(cloudModelInput, innerW, 22);
+                h.setCtrlBoxWidth(cloudKeyInput, innerW, 22);
+            }
+
+            h.setCtrlBoxWidth(langRow, innerW, 24);
+            h.setCtrlBoxWidth(langLbl, 62, 18);
+            h.setCtrlBoxWidth(langDrop, Math.max(60, innerW - 68), 24);
+            h.setCtrlBoxWidth(btnGenCap, innerW, 28);
+            h.setRowEqualButtons(capIoRow, [btnImpCap, btnClrCap], innerW, 4, 24);
+
+            h.setCtrlBoxWidth(styleCard, safeW, undefined);
+            h.setCtrlBoxWidth(stTitle, innerW, 16);
+            h.setCtrlBoxWidth(animRow, innerW, 24);
+            h.setCtrlBoxWidth(animLbl, 72, 18);
+            h.setCtrlBoxWidth(animDrop, Math.max(60, innerW - 78), 24);
+            h.setCtrlBoxWidth(chkKinetic, innerW, 18);
+
+            layoutCapSld(fsRow, innerW);
+            layoutCapSld(boRow, innerW);
+            layoutCapSld(mwRow, innerW);
+            layoutCapSld(mrRow, innerW);
+            layoutCapSld(brRow, innerW);
+            layoutCapSld(bgOpRow, innerW);
+        },
+        reset: function () {
+            st.capAnimStyle = "fade"; animDrop.selection = 1; savePref("capAnimStyle", "fade");
+            st.capKineticHighlight = true; chkKinetic.value = true; savePref("capKineticHighlight", true);
+            st.capFontSize = 30; fsRow.sld.value = 30; fsRow.val.text = "30px"; savePref("capFontSize", 30);
+            st.capBottomOffset = 3; boRow.sld.value = 3; boRow.val.text = "3%"; savePref("capBottomOffset", 3);
+            st.capMaxWidth = 62; mwRow.sld.value = 62; mwRow.val.text = "62%"; savePref("capMaxWidth", 62);
+            st.capMaxRows = 1; mrRow.sld.value = 1; mrRow.val.text = "1"; savePref("capMaxRows", 1);
+            st.capBoxRadius = 18; brRow.sld.value = 18; brRow.val.text = "18px"; savePref("capBoxRadius", 18);
+            st.capBgOpacity = 0.90; bgOpRow.sld.value = 90; bgOpRow.val.text = "90%"; savePref("capBgOpacity", "0.90");
+        }
+    };
+}

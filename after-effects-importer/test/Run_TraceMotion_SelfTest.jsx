@@ -47,11 +47,23 @@
             fail("Script File Located", "Could not locate TraceMotionImporter.jsx");
         }
 
-        // --- TEST 3: TraceMotion API Availability ---
-        if (typeof TraceMotion !== "undefined" && typeof TraceMotion.buildRig === "function") {
-            pass("TraceMotion Global API", "TraceMotion.buildRig, updateRig, buildUI exposed");
+        // --- TEST 3: TraceMotion Modular API Availability ---
+        if (typeof TraceMotion !== "undefined" &&
+            typeof TraceMotion.buildRig === "function" &&
+            typeof TraceMotion.buildWebcamRig === "function" &&
+            typeof TraceMotion.buildCaptionsRig === "function") {
+            pass("TraceMotion Modular API", "v" + (TraceMotion.VERSION || "2.0.0") + " — buildRig, updateRig, buildWebcamRig, buildCaptionsRig, buildUI exposed");
         } else {
-            fail("TraceMotion Global API", "TraceMotion global namespace is not defined");
+            fail("TraceMotion Modular API", "TraceMotion global namespace or v2.0 rig APIs are missing");
+        }
+
+        // --- TEST 3b: Lucide Icons & Dual-Runtime STT Registry ---
+        if (typeof TraceMotion !== "undefined" && TraceMotion.STT_LOCAL_MODELS && TraceMotion.STT_CLOUD_PROVIDERS) {
+            var pkModels = TraceMotion.getSttModelsForRuntime("parakeet");
+            var whModels = TraceMotion.getSttModelsForRuntime("whisper");
+            pass("Dual-Runtime AI Captions Registry", pkModels.length + " NVIDIA Parakeet + " + whModels.length + " Whisper + " + TraceMotion.STT_CLOUD_PROVIDERS.length + " Cloud providers");
+        } else {
+            fail("Dual-Runtime AI Captions Registry", "STT model registry missing");
         }
 
         // --- TEST 4: ScriptUI Custom Canvas Controls (Panel with onDraw) ---
@@ -70,12 +82,17 @@
             fail("ScriptUI Canvas Rendering", uiErr.toString());
         }
 
-        // --- TEST 5: Automated Rig Construction Test ---
+        // --- TEST 5: Automated Rig Construction Check (Portable User Videos Lookup) ---
         if (typeof TraceMotion !== "undefined" && typeof TraceMotion.buildRig === "function") {
-            var vFile = new File("C:/Users/istiy/Videos/2026-11-29 23-08-04.mp4");
-            var jFile = new File("C:/Users/istiy/Videos/2026-11-29 23-08-04.mp4.cursor.json");
+            var videosDir = new Folder(Folder.myDocuments.parent.fsName + "/Videos");
+            var sampleFiles = (videosDir && videosDir.exists) ? videosDir.getFiles("*.mp4") : [];
+            var vFile = null, jFile = null;
+            for (var sf = 0; sf < sampleFiles.length; sf++) {
+                var candJ = new File(sampleFiles[sf].fsName + ".cursor.json");
+                if (candJ.exists) { vFile = sampleFiles[sf]; jFile = candJ; break; }
+            }
 
-            if (vFile.exists && jFile.exists) {
+            if (vFile && jFile && vFile.exists && jFile.exists) {
                 var testComp = TraceMotion.buildRig(vFile, jFile, {
                     cursorStyle: "tahoe",
                     cursorScale: 100.0,

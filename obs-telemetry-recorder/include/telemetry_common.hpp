@@ -94,4 +94,39 @@ struct DisplayCanvasGeometry {
     uint32_t sourceHeight{1080};
 };
 
+enum class WebcamMode : uint8_t {
+    None = 0,
+    Separate = 1,
+    CoupledCanvas = 2
+};
+
+inline constexpr std::string_view ToString(WebcamMode mode) noexcept {
+    switch (mode) {
+        case WebcamMode::Separate: return "separate";
+        case WebcamMode::CoupledCanvas: return "coupled-canvas";
+        default: return "none";
+    }
+}
+
+struct CanvasRectPx {
+    int32_t x{0};
+    int32_t y{0};
+    uint32_t width{0};
+    uint32_t height{0};
+};
+
+struct WebcamTelemetryMetadata {
+    WebcamMode mode{WebcamMode::None};
+    std::string fileName;
+    std::string sourceName;
+    int64_t timeOffsetMs{0};
+    uint32_t width{0};
+    uint32_t height{0};
+    uint32_t fps{30};
+    bool hasCanvasRect{false};
+    CanvasRectPx canvasRect{};
+    bool hasScreenRect{false};
+    CanvasRectPx screenRect{};
+};
+
 } // namespace tracemotion

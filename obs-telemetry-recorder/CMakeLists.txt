@@ -10,9 +10,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(tracemotion-obs MODULE
     src/main.cpp
     src/telemetry_worker.cpp
+    src/webcam_recorder.cpp
     include/telemetry_common.hpp
     include/telemetry_geometry.hpp
     include/telemetry_worker.hpp
+    include/webcam_recorder.hpp
 )
 
 target_include_directories(tracemotion-obs PRIVATE
@@ -97,7 +99,7 @@ if(DEFINED OBS_DIR)
         target_link_libraries(tracemotion-obs PRIVATE obs-frontend-api)
     endif()
 
-    target_link_libraries(tracemotion-obs PRIVATE winmm user32 gdi32 ole32 oleaut32)
+    target_link_libraries(tracemotion-obs PRIVATE winmm user32 gdi32 ole32 oleaut32 mf mfplat mfreadwrite mfuuid)
 else()
     # Try find_package or fallback to standard OBS SDK search
     find_package(libobs QUIET)
@@ -112,6 +114,10 @@ else()
             gdi32
             ole32
             oleaut32
+            mf
+            mfplat
+            mfreadwrite
+            mfuuid
         )
     else()
         message(STATUS "[TraceMotion] Standalone build: Using custom include directories.")
@@ -126,6 +132,10 @@ else()
             gdi32
             ole32
             oleaut32
+            mf
+            mfplat
+            mfreadwrite
+            mfuuid
         )
     endif()
 endif()

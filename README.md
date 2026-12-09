@@ -71,8 +71,12 @@ Traditional screen recorders bake camera zooms and cursor effects directly into 
 4. Launch **OBS Studio**.
 5. Check `Help -> Log Files -> View Current Log` and confirm you see:
    ```text
-   [TraceMotion] Loading TraceMotion OBS Studio Telemetry Plugin v1.1.0...
+   [TraceMotion] Loading TraceMotion OBS Studio Telemetry & Dual-Webcam Plugin v2.0.0...
    ```
+
+> **Dual-Mode Webcam Capture:**
+> - **Mode 1 — Separate Synced File (`separate`):** Create `%APPDATA%\TraceMotion\webcam-config.json` with `{"enabled":true,"width":1280,"height":720,"fps":30,"bitrateKbps":8000}` to automatically record a synchronized `<video>-webcam.mp4` + `.recordly-session.json` alongside OBS (or auto-pair OBS Source Record / Recordly webcam files).
+> - **Mode 2 — Coupled / Dual-Canvas (`coupled-canvas`):** Add any OBS Video Capture Device (`dshow_input`) to your OBS scene (e.g., side-by-side `3840×1080` canvas). TraceMotion detects its exact `canvasRect` and `screenRect` in `.cursor.json` and splits & shapes it cleanly in After Effects.
 
 ---
 
@@ -96,23 +100,28 @@ To get the full cinematic benefit of TraceMotion:
 
 1. Open **Adobe After Effects** (CC 2020 through 2026+).
 2. Install the dockable ScriptUI panel:
-   - Copy `after-effects-importer/TraceMotionImporter.jsx` and `after-effects-importer/assets/` into:
+   - Copy `after-effects-importer/TraceMotionImporter.jsx` along with `tm_modules/`, `tm_backend/`, and `assets/` into:
      `Support Files/Scripts/ScriptUI Panels/`
+   - Enable `Edit -> Preferences -> Scripting & Expressions -> Allow Scripts to Write Files and Access Network` (required for AI Auto-Captions model downloads & Cloud API requests).
    - Open from the top menu: **Window -> TraceMotionImporter.jsx**.
-3. In the dark-studio panel (Setup | Cursor | Frame):
+3. In the dark-studio panel (**Setup | Cursor | Frame | Webcam | Captions** — with crisp Lucide icons):
    - **Setup Tab**:
-     - Browse and select your recorded video file (`.mp4` or `.mkv`). The companion `.cursor.json` is auto-detected.
-     - Choose Camera Zoom Mode (**Auto Zoom**, **Follow**, or **Static**) and zoom depth (e.g. 1.80x).
-     - Select Motion Feel (**Natural**, **Snappy**, **Silky**, or **Raw**).
-     - Fine-tune toggles: Auto Cursor States, Velocity Tilt Sway, Click Bounce, Composition Motion Blur, and Typing Speed-Up.
+     - Browse and select your recorded video file (`.mp4` or `.mkv`). Companion `.cursor.json`, webcam footage, and `.captions.json`/`.srt` files are auto-paired.
+     - Choose Camera Zoom Mode (**Auto Zoom**, **Follow**, or **Static**) and zoom depth (e.g. 1.80x), Motion Feel (**Natural**, **Snappy**, **Silky**, or **Raw**), and 4-toggle Typing & Scroll automation.
    - **Cursor Tab**:
-     - Choose from 4 curated cursor packs (**macOS Tahoe**, **macOS Classic**, **Windows 11 Fluent**, **Figma Minimal**).
-     - Set cursor size (50% to 200%) and Click Ripple color (**Cobalt #2563EB**, **White**, **Emerald**, **Amber**).
-     - Click inside the interactive preview stage at the top to test ripple animations live.
+     - Choose from 4 curated 13-state cursor packs (**macOS Tahoe**, **macOS Classic**, **Windows 11 Fluent**, **Figma Minimal**), scale (50%–200%), Vector SVG toggle (AE 2024+ with automatic PNG fallback on AE 2020), and Click Ripple color.
    - **Frame Tab**:
-     - Choose from 6 visual backdrop tiles or the full 39 Recordly wallpaper dropdown.
-     - Adjust Corner Radius, Window Margin, and Multi-Stage Soft Drop Shadows.
-   - Click **Generate Motion Comp**.
+     - Choose from 6 quick backdrop tiles or the full 41 Recordly wallpaper library (including animated `wispysky.mp4`), Corner Radius, Window Margin, and Multi-Stage Soft Drop Shadows.
+   - **Webcam Tab** *(1:1 Recordly Parity)*:
+     - Supports both **Separate Synced File** and **Coupled Dual-Canvas** recordings with synced 2.0× Time Remapping.
+     - 5 instant shapes (**Circle**, **Squircle**, **Rounded**, **Square**, **Pill**) rendered with Recordly's exact `n = 4.5` superellipse squircle matte, 2-stage ambient + contact drop shadows, 9-point anchor grid, **React to Zoom** (`1 / zoomScale`), Mirror, Entrance Pop, Cursor Proximity Dodge, and Audio Pulse.
+   - **Captions Tab** *(Dual Local AI + Cloud API)*:
+     - **Local Runtime 1 (CPU Fast):** NVIDIA Parakeet TDT v2/v3 & FastConformer CTC via `sherpa-onnx` CPU ONNX for fast transcription on low-budget / CPU-only PCs.
+     - **Local Runtime 2 (GPU / High RAM):** `whisper.cpp` (`tiny`, `base`, `small`, `medium`, `large-v3-turbo`).
+     - **Cloud API:** NVIDIA NIM, OpenAI Whisper, Groq, Google Gemini, or any Custom OpenAI-compatible endpoint.
+     - **In-Panel Download → Delete Model Manager:** Automatically shows **Download Model** (with live progress bar) when absent, and switches to **Delete Model** (with confirmation) once installed on disk.
+     - **1:1 Recordly Styling & Animations:** 180ms `None` / `Fade` / `Rise` / `Pop` transitions, dynamic `sourceRectAtTime` squircle pill backdrop, and Kinetic Active Word highlights (with 1-click switch to Uniform Block).
+   - Click **Generate Rig**.
 4. In seconds, After Effects builds the complete studio motion rig:
    - **`TraceMotion_Camera_Rig`**: Recordly 1:1 straight-line camera rig with zero waggle or reverse drift.
    - **`TraceMotion_Camera_Controller`**: Live tuning sliders for Zoom Scale, Margin, Corner Radius, Shadow, Sway, and Focus Point.

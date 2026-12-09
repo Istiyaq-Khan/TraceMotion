@@ -1,0 +1,347 @@
+/**
+ * TraceMotion Module: Setup Tab (Capture Source, Zoom Mode, Motion Feel, 4-Toggle Automation, Sync)
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+function buildSetupTab(ui) {
+    var st = ui.state;
+    var h = ui.helpers;
+    var tabSetup = ui.scrollViewport.add("group", [0, 0, 314, 420]);
+    tabSetup.orientation = "column";
+    tabSetup.alignChildren = ["fill", "top"];
+    tabSetup.spacing = 6;
+    tabSetup.margins = [0, 2, 0, 8];
+
+    // Capture Source Card
+    var srcCard = tabSetup.add("panel", undefined, undefined, { borderStyle: "gray" });
+    srcCard.orientation = "column";
+    srcCard.alignChildren = ["fill", "top"];
+    srcCard.spacing = 5;
+    srcCard.margins = 8;
+
+    var srcTitle = srcCard.add("statictext", undefined, "Capture Source");
+    try { srcTitle.graphics.font = ui.fonts.bold10; } catch (e) {}
+
+    var vidRow = srcCard.add("group");
+    vidRow.orientation = "row";
+    vidRow.alignChildren = ["fill", "center"];
+    vidRow.spacing = 6;
+
+    var videoPathInput = vidRow.add("edittext", undefined, "");
+    videoPathInput.alignment = ["fill", "center"];
+    videoPathInput.preferredSize.height = 24;
+    videoPathInput.minimumSize = [60, 24];
+    videoPathInput.helpTip = "Path to screen recording (.mp4, .mkv, .mov, .webm)";
+
+    var btnBrowseVid = createLucideButton(vidRow, [0, 0, 74, 24], "Browse", "folder-open", {
+        font: ui.fonts.tabReg,
+        helpTip: "Select screen recording video file (auto-pairs .cursor.json, webcam & captions)"
+    });
+    btnBrowseVid.preferredSize = [74, 24];
+    btnBrowseVid.minimumSize = [58, 24];
+
+    var syncBadgeRow = srcCard.add("group");
+    syncBadgeRow.orientation = "row";
+    syncBadgeRow.alignChildren = ["left", "center"];
+    syncBadgeRow.spacing = 5;
+
+    var syncText = syncBadgeRow.add("statictext", undefined, "Auto-pairs .cursor.json, webcam & captions");
+    syncText.alignment = ["fill", "center"];
+    syncText.minimumSize = [50, 16];
+    try { syncText.graphics.font = ui.fonts.reg9; } catch (e) {}
+    try { syncText.graphics.foregroundColor = syncText.graphics.newPen(syncText.graphics.PenType.SOLID_COLOR, [0.35, 0.85, 0.58, 1], 1); } catch (e) {}
+
+    var btnRelinkJson = syncBadgeRow.add("button", undefined, "Relink");
+    btnRelinkJson.preferredSize = [52, 22];
+    btnRelinkJson.minimumSize = [46, 22];
+    btnRelinkJson.helpTip = "Manually link companion .cursor.json telemetry file";
+
+    btnBrowseVid.onClick = function () {
+        var f = File.openDialog("Select Screen Recording Video", "Video Files:*.mp4;*.mov;*.webm;*.mkv;*.*");
+        if (!f) return;
+        st.selectedVideoFile = f;
+        videoPathInput.text = f.fsName;
+        var sidecars = discoverRecordingSidecars(f);
+        st.selectedJsonFile = sidecars.cursorJsonFile;
+        if (sidecars.cursorJsonFile) {
+            var extraTags = [];
+            if (sidecars.webcamMode !== "none") extraTags.push("webcam");
+            if (sidecars.captionsFile) extraTags.push("captions");
+            syncText.text = "Paired: " + sidecars.cursorJsonFile.name + (extraTags.length > 0 ? (" (+" + extraTags.join(", ") + ")") : "");
+        } else {
+            syncText.text = "No .cursor.json found — click Relink";
+        }
+        if (typeof h.onSidecarsDiscovered === "function") {
+            h.onSidecarsDiscovered(sidecars);
+        }
+    };
+
+    btnRelinkJson.onClick = function () {
+        var f = File.openDialog("Select Companion Mouse Telemetry JSON", "JSON Files:*.json");
+        if (f) {
+            st.selectedJsonFile = f;
+            syncText.text = "Linked: " + f.name;
+        }
+    };
+
+    // Camera Zoom Mode
+    var zoomModeCard = tabSetup.add("group");
+    zoomModeCard.orientation = "column";
+    zoomModeCard.alignChildren = ["fill", "top"];
+    zoomModeCard.spacing = 3;
+
+    var zTitle = zoomModeCard.add("statictext", undefined, "Camera Zoom Mode");
+    try { zTitle.graphics.font = ui.fonts.bold10; } catch (e) {}
+
+    var zoomRadioRow = zoomModeCard.add("group");
+    zoomRadioRow.orientation = "row";
+    zoomRadioRow.spacing = 6;
+
+    var radAutoZoom = zoomRadioRow.add("radiobutton", undefined, "Auto Zoom");
+    var radFollow = zoomRadioRow.add("radiobutton", undefined, "Follow");
+    var radStatic = zoomRadioRow.add("radiobutton", undefined, "Static");
+    radAutoZoom.value = (st.currentZoomMode === "auto-cluster");
+    radFollow.value = (st.currentZoomMode === "continuous");
+    radStatic.value = (st.currentZoomMode === "static");
+
+    function onZoomModeChanged() {
+        if (radFollow.value) st.currentZoomMode = "continuous";
+        else if (radStatic.value) st.currentZoomMode = "static";
+        else st.currentZoomMode = "auto-cluster";
+        savePref("selectedZoomMode", st.currentZoomMode);
+        h.redrawPreview();
+    }
+    radAutoZoom.onClick = onZoomModeChanged;
+    radFollow.onClick = onZoomModeChanged;
+    radStatic.onClick = onZoomModeChanged;
+
+    // Zoom Depth Slider
+    var zDepthRow = tabSetup.add("group");
+    zDepthRow.orientation = "row";
+    zDepthRow.alignChildren = ["fill", "center"];
+    zDepthRow.spacing = 6;
+
+    var zDepthLbl = zDepthRow.add("statictext", undefined, "Zoom Depth:");
+    zDepthLbl.preferredSize.width = 74;
+    var zDepthSlider = zDepthRow.add("slider", undefined, Math.round(st.currentZoomScale * 100), 120, 320);
+    zDepthSlider.alignment = ["fill", "center"];
+    zDepthSlider.minimumSize = [40, 18];
+    var zDepthValTxt = zDepthRow.add("statictext", undefined, st.currentZoomScale.toFixed(2) + "x");
+    zDepthValTxt.preferredSize.width = 40;
+
+    zDepthSlider.onChanging = function () {
+        st.currentZoomScale = zDepthSlider.value / 100.0;
+        zDepthValTxt.text = st.currentZoomScale.toFixed(2) + "x";
+        savePref("selectedZoomScale", st.currentZoomScale.toFixed(2));
+        h.redrawPreview();
+    };
+
+    // Motion Feel
+    var feelGrp = tabSetup.add("group");
+    feelGrp.orientation = "column";
+    feelGrp.alignChildren = ["fill", "top"];
+    feelGrp.spacing = 3;
+
+    var feelTitle = feelGrp.add("statictext", undefined, "Motion Feel");
+    try { feelTitle.graphics.font = ui.fonts.bold10; } catch (e) {}
+
+    var feelRadioRow = feelGrp.add("group");
+    feelRadioRow.orientation = "row";
+    feelRadioRow.spacing = 5;
+
+    var radNatural = feelRadioRow.add("radiobutton", undefined, "Natural");
+    var radSnappy = feelRadioRow.add("radiobutton", undefined, "Snappy");
+    var radSilky = feelRadioRow.add("radiobutton", undefined, "Silky");
+    var radRaw = feelRadioRow.add("radiobutton", undefined, "Raw");
+    radNatural.value = (st.currentMotionFeel === "natural");
+    radSnappy.value = (st.currentMotionFeel === "snappy");
+    radSilky.value = (st.currentMotionFeel === "silky");
+    radRaw.value = (st.currentMotionFeel === "raw");
+
+    function onMotionFeelChanged() {
+        if (radSnappy.value) st.currentMotionFeel = "snappy";
+        else if (radSilky.value) st.currentMotionFeel = "silky";
+        else if (radRaw.value) st.currentMotionFeel = "raw";
+        else st.currentMotionFeel = "natural";
+        savePref("selectedMotionFeel", st.currentMotionFeel);
+    }
+    radNatural.onClick = onMotionFeelChanged;
+    radSnappy.onClick = onMotionFeelChanged;
+    radSilky.onClick = onMotionFeelChanged;
+    radRaw.onClick = onMotionFeelChanged;
+
+    // 4-Toggle Typing & Scroll Automation Card
+    var autoCard = tabSetup.add("panel", undefined, undefined, { borderStyle: "gray" });
+    autoCard.orientation = "column";
+    autoCard.alignChildren = ["fill", "top"];
+    autoCard.spacing = 4;
+    autoCard.margins = 8;
+
+    var autoTitle = autoCard.add("statictext", undefined, "Typing & Scroll Automation");
+    try { autoTitle.graphics.font = ui.fonts.bold10; } catch (e) {}
+
+    var chkTypingSpeedup = autoCard.add("checkbox", undefined, "Typing 2x Speed-Up (Time Remap)");
+    chkTypingSpeedup.value = st.optTypingSpeedup;
+    chkTypingSpeedup.onClick = function () { st.optTypingSpeedup = chkTypingSpeedup.value; savePref("enableTypingSpeedup", st.optTypingSpeedup); };
+
+    var chkTypingZoom = autoCard.add("checkbox", undefined, "Typing Auto-Zoom & Camera Follow");
+    chkTypingZoom.value = st.optTypingZoom;
+    chkTypingZoom.onClick = function () { st.optTypingZoom = chkTypingZoom.value; savePref("enableTypingZoom", st.optTypingZoom); };
+
+    var chkScrollSpeedup = autoCard.add("checkbox", undefined, "Scroll 2x Speed-Up (Time Remap)");
+    chkScrollSpeedup.value = st.optScrollSpeedup;
+    chkScrollSpeedup.onClick = function () { st.optScrollSpeedup = chkScrollSpeedup.value; savePref("enableScrollSpeedup", st.optScrollSpeedup); };
+
+    var chkScrollZoom = autoCard.add("checkbox", undefined, "Scroll Auto-Zoom (Smooth Recovery)");
+    chkScrollZoom.value = st.optScrollZoom;
+    chkScrollZoom.onClick = function () { st.optScrollZoom = chkScrollZoom.value; savePref("enableScrollZoom", st.optScrollZoom); };
+
+    // Fine-Tune Physics & Sync Accordion
+    st.accExpanded = false;
+    var accBtn = tabSetup.add("button", undefined, "Fine-Tune Physics & Sync  [+]");
+    accBtn.alignment = ["fill", "center"];
+    accBtn.preferredSize.height = 24;
+
+    var accBody = tabSetup.add("group");
+    accBody.orientation = "column";
+    accBody.alignChildren = ["fill", "top"];
+    accBody.spacing = 4;
+    accBody.margins = [6, 2, 6, 4];
+    accBody.visible = false;
+    accBody.maximumSize.height = 0;
+
+    var chkAutoStates = accBody.add("checkbox", undefined, "Auto Cursor States (I-beam, pointer, hand)");
+    chkAutoStates.value = st.optAutoStates;
+    chkAutoStates.onClick = function () { st.optAutoStates = chkAutoStates.value; savePref("enableAutoStates", st.optAutoStates); };
+
+    var chkVelocitySway = accBody.add("checkbox", undefined, "Velocity Tilt Sway (Dynamic cursor rotation)");
+    chkVelocitySway.value = st.optVelocitySway;
+    chkVelocitySway.onClick = function () { st.optVelocitySway = chkVelocitySway.value; savePref("enableVelocitySway", st.optVelocitySway); };
+
+    var chkClickBounce = accBody.add("checkbox", undefined, "Click Bounce (84% press compression)");
+    chkClickBounce.value = st.optClickBounce;
+    chkClickBounce.onClick = function () { st.optClickBounce = chkClickBounce.value; savePref("enableClickBounce", st.optClickBounce); };
+
+    var chkMotionBlur = accBody.add("checkbox", undefined, "Motion Blur (AE composition shutter)");
+    chkMotionBlur.value = st.optMotionBlur;
+    chkMotionBlur.onClick = function () { st.optMotionBlur = chkMotionBlur.value; savePref("enableMotionBlur", st.optMotionBlur); };
+
+    var syncOffRow = accBody.add("group");
+    syncOffRow.orientation = "row";
+    syncOffRow.alignChildren = ["fill", "center"];
+    syncOffRow.spacing = 6;
+    var syncOffLbl = syncOffRow.add("statictext", undefined, "Sync Offset:");
+    syncOffLbl.preferredSize.width = 70;
+    var syncOffSlider = syncOffRow.add("slider", undefined, st.currentSyncOffsetMs, -1000, 1000);
+    syncOffSlider.alignment = ["fill", "center"];
+    syncOffSlider.minimumSize = [40, 18];
+    var syncOffVal = syncOffRow.add("statictext", undefined, st.currentSyncOffsetMs + "ms");
+    syncOffVal.preferredSize.width = 44;
+    syncOffSlider.onChanging = function () {
+        st.currentSyncOffsetMs = Math.round(syncOffSlider.value / 10) * 10;
+        syncOffVal.text = st.currentSyncOffsetMs + "ms";
+        savePref("selectedSyncOffsetMs", st.currentSyncOffsetMs.toString());
+    };
+
+    accBtn.onClick = function () {
+        st.accExpanded = !st.accExpanded;
+        accBody.visible = st.accExpanded;
+        accBody.maximumSize.height = st.accExpanded ? 1000 : 0;
+        accBtn.text = st.accExpanded ? "Fine-Tune Physics & Sync  [-]" : "Fine-Tune Physics & Sync  [+]";
+        h.layoutResponsive();
+    };
+
+    ui.refs.tabSetup = tabSetup;
+    ui.refs.srcCard = srcCard;
+    ui.refs.autoCard = autoCard;
+    ui.refs.zDepthSlider = zDepthSlider;
+    ui.refs.videoPathInput = videoPathInput;
+    ui.refs.setupCtrls = {
+        srcTitle: srcTitle, vidRow: vidRow, btnBrowseVid: btnBrowseVid, videoPathInput: videoPathInput,
+        syncBadgeRow: syncBadgeRow, btnRelinkJson: btnRelinkJson, syncText: syncText,
+        zoomModeCard: zoomModeCard, zTitle: zTitle, zoomRadioRow: zoomRadioRow,
+        radAutoZoom: radAutoZoom, radFollow: radFollow, radStatic: radStatic,
+        zDepthRow: zDepthRow, zDepthLbl: zDepthLbl, zDepthSlider: zDepthSlider, zDepthValTxt: zDepthValTxt,
+        feelGrp: feelGrp, feelTitle: feelTitle, feelRadioRow: feelRadioRow,
+        radNatural: radNatural, radSnappy: radSnappy, radSilky: radSilky, radRaw: radRaw,
+        autoTitle: autoTitle, chkTypingSpeedup: chkTypingSpeedup, chkTypingZoom: chkTypingZoom,
+        chkScrollSpeedup: chkScrollSpeedup, chkScrollZoom: chkScrollZoom,
+        accBtn: accBtn, accBody: accBody, chkAutoStates: chkAutoStates, chkVelocitySway: chkVelocitySway,
+        chkClickBounce: chkClickBounce, chkMotionBlur: chkMotionBlur,
+        syncOffRow: syncOffRow, syncOffLbl: syncOffLbl, syncOffSlider: syncOffSlider, syncOffVal: syncOffVal
+    };
+
+    return {
+        group: tabSetup,
+        layout: function (safeW) {
+            var cardInnerW = Math.max(100, safeW - 18);
+            var accInnerW = Math.max(96, safeW - 12);
+            h.setCtrlBoxWidth(srcCard, safeW, undefined);
+            h.setCtrlBoxWidth(srcTitle, cardInnerW, 16);
+            h.setCtrlBoxWidth(vidRow, cardInnerW, 24);
+            var brW = (cardInnerW < 185) ? 62 : 74;
+            h.setCtrlBoxWidth(btnBrowseVid, brW, 24);
+            h.setCtrlBoxWidth(videoPathInput, Math.max(40, cardInnerW - brW - 6), 24);
+
+            h.setCtrlBoxWidth(syncBadgeRow, cardInnerW, 22);
+            var relW = (cardInnerW < 185) ? 46 : 52;
+            h.setCtrlBoxWidth(btnRelinkJson, relW, 22);
+            h.setCtrlBoxWidth(syncText, Math.max(40, cardInnerW - relW - 6), 16);
+
+            h.setCtrlBoxWidth(zoomModeCard, safeW, undefined);
+            h.setCtrlBoxWidth(zTitle, safeW, 16);
+            h.setRowEqualButtons(zoomRadioRow, [radAutoZoom, radFollow, radStatic], safeW, 6, 20);
+
+            h.setCtrlBoxWidth(zDepthRow, safeW, 20);
+            var zdLblW = (safeW < 210) ? 62 : 74;
+            h.setCtrlBoxWidth(zDepthLbl, zdLblW, 18);
+            h.setCtrlBoxWidth(zDepthValTxt, 40, 18);
+            h.setCtrlBoxWidth(zDepthSlider, Math.max(40, safeW - zdLblW - 40 - 12), 18);
+
+            h.setCtrlBoxWidth(feelGrp, safeW, undefined);
+            h.setCtrlBoxWidth(feelTitle, safeW, 16);
+            h.setRowEqualButtons(feelRadioRow, [radNatural, radSnappy, radSilky, radRaw], safeW, 4, 20);
+
+            h.setCtrlBoxWidth(autoCard, safeW, undefined);
+            h.setCtrlBoxWidth(autoTitle, cardInnerW, 16);
+            h.setCtrlBoxWidth(chkTypingSpeedup, cardInnerW, 18);
+            h.setCtrlBoxWidth(chkTypingZoom, cardInnerW, 18);
+            h.setCtrlBoxWidth(chkScrollSpeedup, cardInnerW, 18);
+            h.setCtrlBoxWidth(chkScrollZoom, cardInnerW, 18);
+
+            h.setCtrlBoxWidth(accBtn, safeW, 24);
+            try { accBody.maximumSize = [safeW, st.accExpanded ? 1000 : 0]; } catch (eA) {}
+            h.setCtrlBoxWidth(accBody, safeW, st.accExpanded ? undefined : 0);
+            if (st.accExpanded) {
+                h.setCtrlBoxWidth(chkAutoStates, accInnerW, 18);
+                h.setCtrlBoxWidth(chkVelocitySway, accInnerW, 18);
+                h.setCtrlBoxWidth(chkClickBounce, accInnerW, 18);
+                h.setCtrlBoxWidth(chkMotionBlur, accInnerW, 18);
+                h.setCtrlBoxWidth(syncOffRow, accInnerW, 20);
+                h.setCtrlBoxWidth(syncOffLbl, 70, 18);
+                h.setCtrlBoxWidth(syncOffVal, 44, 18);
+                h.setCtrlBoxWidth(syncOffSlider, Math.max(40, accInnerW - 70 - 44 - 12), 18);
+            }
+        },
+        reset: function () {
+            st.currentZoomMode = "auto-cluster";
+            radAutoZoom.value = true; radFollow.value = false; radStatic.value = false;
+            savePref("selectedZoomMode", st.currentZoomMode);
+            st.currentZoomScale = 1.80; zDepthSlider.value = 180; zDepthValTxt.text = "1.80x";
+            savePref("selectedZoomScale", "1.80");
+            st.currentMotionFeel = "natural";
+            radNatural.value = true; radSnappy.value = false; radSilky.value = false; radRaw.value = false;
+            savePref("selectedMotionFeel", st.currentMotionFeel);
+            st.optTypingSpeedup = true; chkTypingSpeedup.value = true; savePref("enableTypingSpeedup", true);
+            st.optTypingZoom = true; chkTypingZoom.value = true; savePref("enableTypingZoom", true);
+            st.optScrollSpeedup = true; chkScrollSpeedup.value = true; savePref("enableScrollSpeedup", true);
+            st.optScrollZoom = true; chkScrollZoom.value = true; savePref("enableScrollZoom", true);
+            st.optAutoStates = true; chkAutoStates.value = true; savePref("enableAutoStates", true);
+            st.optVelocitySway = true; chkVelocitySway.value = true; savePref("enableVelocitySway", true);
+            st.optClickBounce = true; chkClickBounce.value = true; savePref("enableClickBounce", true);
+            st.optMotionBlur = true; chkMotionBlur.value = true; savePref("enableMotionBlur", true);
+            st.currentSyncOffsetMs = 0; syncOffSlider.value = 0; syncOffVal.text = "0ms";
+            savePref("selectedSyncOffsetMs", "0");
+        }
+    };
+}

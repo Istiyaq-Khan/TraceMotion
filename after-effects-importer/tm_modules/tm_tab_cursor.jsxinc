@@ -1,0 +1,134 @@
+/**
+ * TraceMotion Module: Cursor Tab (13-State Cursor Packs, Size, Vector SVG Toggle, Click Ripple)
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+function buildCursorTab(ui) {
+    var st = ui.state;
+    var h = ui.helpers;
+    var tabCursor = ui.scrollViewport.add("group", [0, 0, 314, 210]);
+    tabCursor.orientation = "column";
+    tabCursor.alignChildren = ["fill", "top"];
+    tabCursor.spacing = 8;
+    tabCursor.margins = [0, 2, 0, 8];
+    tabCursor.visible = false;
+
+    var cStyleLbl = tabCursor.add("statictext", undefined, "Cursor Pack (13 Multi-States)");
+    try { cStyleLbl.graphics.font = ui.fonts.bold10; } catch (e) {}
+
+    var cursorItems = ["macOS Tahoe (Default)", "macOS Classic (Retina)", "Windows 11 (Fluent)", "Figma Minimal (Sharp)"];
+    var cursorKeys = ["tahoe", "macos", "windows11", "custom"];
+    var cursorDropdown = tabCursor.add("dropdownlist", undefined, cursorItems);
+    var initCursorIdx = 0;
+    for (var ciIdx = 0; ciIdx < cursorKeys.length; ciIdx++) {
+        if (cursorKeys[ciIdx] === st.currentCursorKey) { initCursorIdx = ciIdx; break; }
+    }
+    cursorDropdown.selection = initCursorIdx;
+    cursorDropdown.onChange = function () {
+        var sel = cursorDropdown.selection ? cursorDropdown.selection.index : 0;
+        st.currentCursorKey = cursorKeys[sel];
+        savePref("selectedCursorKey", st.currentCursorKey);
+        h.refreshPreviewAssets();
+        h.redrawPreview();
+    };
+
+    var cSizeRow = tabCursor.add("group");
+    cSizeRow.orientation = "row";
+    cSizeRow.alignChildren = ["fill", "center"];
+    cSizeRow.spacing = 6;
+    var cSizeLbl = cSizeRow.add("statictext", undefined, "Cursor Size:");
+    cSizeLbl.preferredSize.width = 74;
+    var cSizeSlider = cSizeRow.add("slider", undefined, st.currentCursorSize, 50, 200);
+    cSizeSlider.alignment = ["fill", "center"];
+    cSizeSlider.minimumSize = [40, 18];
+    var cSizeValTxt = cSizeRow.add("statictext", undefined, st.currentCursorSize + "%");
+    cSizeValTxt.preferredSize.width = 40;
+    cSizeSlider.onChanging = function () {
+        st.currentCursorSize = Math.round(cSizeSlider.value);
+        cSizeValTxt.text = st.currentCursorSize + "%";
+        savePref("selectedCursorSize", st.currentCursorSize.toString());
+        h.redrawPreview();
+    };
+
+    var chkVectorSvg = tabCursor.add("checkbox", undefined, "Vector SVG Cursors (AE 2024+)");
+    chkVectorSvg.value = st.optVectorCursor;
+    chkVectorSvg.helpTip = "Prefer scalable vector .svg cursor assets on After Effects 2024+ with automatic .png fallback on AE 2020";
+    chkVectorSvg.onClick = function () {
+        st.optVectorCursor = chkVectorSvg.value;
+        savePref("enableVectorCursors", st.optVectorCursor);
+    };
+
+    var ripHeaderRow = tabCursor.add("group");
+    ripHeaderRow.orientation = "row";
+    ripHeaderRow.alignChildren = ["left", "center"];
+    var ripLbl = ripHeaderRow.add("statictext", undefined, "Click Ripple Color");
+    try { ripLbl.graphics.font = ui.fonts.bold10; } catch (e) {}
+    var ripValLbl = ripHeaderRow.add("statictext", undefined, st.currentRippleColor === "none" ? "Off" : st.currentRippleColor);
+    ripValLbl.alignment = ["right", "center"];
+    try { ripValLbl.graphics.foregroundColor = ripValLbl.graphics.newPen(ripValLbl.graphics.PenType.SOLID_COLOR, [0.42, 0.72, 1.0, 1.0], 1); } catch (e) {}
+
+    var ripSwatchRow1 = tabCursor.add("group");
+    ripSwatchRow1.orientation = "row";
+    ripSwatchRow1.alignment = ["fill", "top"];
+    ripSwatchRow1.spacing = 4;
+    var btnRipCobalt = ripSwatchRow1.add("button", undefined, "Cobalt");
+    var btnRipWhite = ripSwatchRow1.add("button", undefined, "White");
+    var btnRipEmerald = ripSwatchRow1.add("button", undefined, "Emerald");
+
+    var ripSwatchRow2 = tabCursor.add("group");
+    ripSwatchRow2.orientation = "row";
+    ripSwatchRow2.alignment = ["fill", "top"];
+    ripSwatchRow2.spacing = 4;
+    var btnRipAmber = ripSwatchRow2.add("button", undefined, "Amber");
+    var btnRipOff = ripSwatchRow2.add("button", undefined, "Off");
+
+    function setRippleColor(hex) {
+        st.currentRippleColor = hex;
+        ripValLbl.text = (hex === "none") ? "Off" : hex;
+        st.stageClickPos.hasRipple = (hex !== "none");
+        savePref("selectedRippleColor", st.currentRippleColor);
+        h.redrawPreview();
+    }
+    btnRipCobalt.onClick = function () { setRippleColor("#2563EB"); };
+    btnRipWhite.onClick = function () { setRippleColor("#FFFFFF"); };
+    btnRipEmerald.onClick = function () { setRippleColor("#10B981"); };
+    btnRipAmber.onClick = function () { setRippleColor("#F59E0B"); };
+    btnRipOff.onClick = function () { setRippleColor("none"); };
+
+    ui.refs.tabCursor = tabCursor;
+    ui.refs.cursorDropdown = cursorDropdown;
+    ui.refs.cSizeSlider = cSizeSlider;
+    ui.refs.chkVectorSvg = chkVectorSvg;
+
+    return {
+        group: tabCursor,
+        layout: function (safeW) {
+            h.setCtrlBoxWidth(cStyleLbl, safeW, 16);
+            h.setCtrlBoxWidth(cursorDropdown, safeW, 24);
+            h.setCtrlBoxWidth(cSizeRow, safeW, 20);
+            var csLblW = (safeW < 210) ? 62 : 74;
+            h.setCtrlBoxWidth(cSizeLbl, csLblW, 18);
+            h.setCtrlBoxWidth(cSizeValTxt, 40, 18);
+            h.setCtrlBoxWidth(cSizeSlider, Math.max(40, safeW - csLblW - 40 - 12), 18);
+            h.setCtrlBoxWidth(chkVectorSvg, safeW, 18);
+            h.setCtrlBoxWidth(ripHeaderRow, safeW, 18);
+            h.setCtrlBoxWidth(ripLbl, Math.max(60, safeW - 72), 18);
+            h.setCtrlBoxWidth(ripValLbl, 66, 18);
+            try { ripValLbl.justify = "right"; } catch (eRJ) {}
+            h.setRowEqualButtons(ripSwatchRow1, [btnRipCobalt, btnRipWhite, btnRipEmerald], safeW, 4, 24);
+            h.setRowEqualButtons(ripSwatchRow2, [btnRipAmber, btnRipOff], safeW, 4, 24);
+        },
+        reset: function () {
+            st.currentCursorKey = "tahoe";
+            cursorDropdown.selection = 0;
+            savePref("selectedCursorKey", st.currentCursorKey);
+            st.currentCursorSize = 100;
+            cSizeSlider.value = 100; cSizeValTxt.text = "100%";
+            savePref("selectedCursorSize", "100");
+            st.optVectorCursor = isSvgImportSupported();
+            chkVectorSvg.value = st.optVectorCursor;
+            savePref("enableVectorCursors", st.optVectorCursor);
+            setRippleColor("#2563EB");
+        }
+    };
+}

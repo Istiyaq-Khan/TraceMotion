@@ -349,7 +349,8 @@ bool TelemetryWorker::Start(
     const std::string& outputPath,
     const DisplayCanvasGeometry& canvas,
     uint64_t startPtsNs,
-    const TrackedWindowConfig& trackedWindow
+    const TrackedWindowConfig& trackedWindow,
+    const WebcamTelemetryMetadata& webcamMeta
 ) {
     if (isRunning_.load(std::memory_order_acquire)) {
         return false;
@@ -358,6 +359,7 @@ bool TelemetryWorker::Start(
     videoOutputPath_ = outputPath;
     canvas_ = canvas;
     trackedWindow_ = trackedWindow;
+    webcamMeta_ = webcamMeta;
     lastWindowRectQueryNs_ = 0;
     startPtsNs_ = startPtsNs;
     lastPausePtsNs_ = 0;
@@ -392,6 +394,11 @@ bool TelemetryWorker::Start(
 
     workerThread_ = std::thread(&TelemetryWorker::WorkerLoop, this);
     return true;
+}
+
+void TelemetryWorker::SetWebcamMetadata(const WebcamTelemetryMetadata& meta) {
+    std::lock_guard<std::mutex> lock(bufferMutex_);
+    webcamMeta_ = meta;
 }
 
 void TelemetryWorker::Pause(uint64_t pausePtsNs) {
@@ -936,14 +943,53 @@ void TelemetryWorker::FlushJsonToFile() {
         return;
     }
 
+    auto escapeJson = [](const std::string& s) -> std::string {
+        std::string res;
+        res.reserve(s.size() + 8);
+        for (char c : s) {
+            if (c == '\\') res += "\\\\";
+            else if (c == '"') res += "\\\"";
+            else if (c == '\n') res += "\\n";
+            else if (c == '\r') res += "\\r";
+            else if (c == '\t') res += "\\t";
+            else res.push_back(c);
+        }
+        return res;
+    };
+
     out << "{\n  \"version\": " << TELEMETRY_SCHEMA_VERSION << ",\n"
         << "  \"canvas\": {\"sourceWidth\":" << canvas_.sourceWidth
         << ",\"sourceHeight\":" << canvas_.sourceHeight
         << ",\"sourceX\":" << canvas_.sourceX
         << ",\"sourceY\":" << canvas_.sourceY
         << ",\"outputWidth\":" << canvas_.outputWidth
-        << ",\"outputHeight\":" << canvas_.outputHeight << "},\n"
-        << "  \"samples\": [\n";
+        << ",\"outputHeight\":" << canvas_.outputHeight << "},\n";
+
+    if (webcamMeta_.mode != WebcamMode::None) {
+        out << "  \"webcam\": {"
+            << "\"mode\":\"" << ToString(webcamMeta_.mode) << "\","
+            << "\"file\":\"" << escapeJson(webcamMeta_.fileName) << "\","
+            << "\"sourceName\":\"" << escapeJson(webcamMeta_.sourceName) << "\","
+            << "\"timeOffsetMs\":" << webcamMeta_.timeOffsetMs << ","
+            << "\"width\":" << webcamMeta_.width << ","
+            << "\"height\":" << webcamMeta_.height << ","
+            << "\"fps\":" << webcamMeta_.fps;
+        if (webcamMeta_.hasCanvasRect) {
+            out << ",\"canvasRect\":{\"x\":" << webcamMeta_.canvasRect.x
+                << ",\"y\":" << webcamMeta_.canvasRect.y
+                << ",\"width\":" << webcamMeta_.canvasRect.width
+                << ",\"height\":" << webcamMeta_.canvasRect.height << "}";
+        }
+        if (webcamMeta_.hasScreenRect) {
+            out << ",\"screenRect\":{\"x\":" << webcamMeta_.screenRect.x
+                << ",\"y\":" << webcamMeta_.screenRect.y
+                << ",\"width\":" << webcamMeta_.screenRect.width
+                << ",\"height\":" << webcamMeta_.screenRect.height << "}";
+        }
+        out << "},\n";
+    }
+
+    out << "  \"samples\": [\n";
 
     for (size_t i = 0; i < samples_.size(); ++i) {
         const auto& s = samples_[i];
@@ -981,6 +1027,25 @@ void TelemetryWorker::FlushJsonToFile() {
 
     out << "  ]\n}\n";
     out.close();
+
+    // Emit Recordly-compatible .recordly-session.json when Separate Webcam file was recorded
+    if (webcamMeta_.mode == WebcamMode::Separate && !webcamMeta_.fileName.empty()) {
+        try {
+            std::filesystem::path p(targetPath);
+            const std::filesystem::path sessPath = p.parent_path() / (p.stem().string() + ".recordly-session.json");
+            const std::filesystem::path wbFull = p.parent_path() / webcamMeta_.fileName;
+            std::ofstream sout(sessPath, std::ios::out | std::ios::trunc);
+            if (sout.is_open()) {
+                sout << "{\n"
+                     << "  \"version\": 1,\n"
+                     << "  \"screenVideoPath\": \"" << escapeJson(targetPath) << "\",\n"
+                     << "  \"webcamVideoPath\": \"" << escapeJson(wbFull.string()) << "\",\n"
+                     << "  \"webcamTimeOffsetMs\": " << webcamMeta_.timeOffsetMs << "\n"
+                     << "}\n";
+                sout.close();
+            }
+        } catch (...) {}
+    }
 }
 
 } // namespace tracemotion

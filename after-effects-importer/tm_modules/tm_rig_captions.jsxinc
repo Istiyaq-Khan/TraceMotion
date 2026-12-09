@@ -1,0 +1,481 @@
+/**
+ * TraceMotion Module: 1:1 Recordly Auto-Captions Layout, Animations & AE 2020 Kinetic Rig
+ * Implements exact Recordly captionStyle.ts, captionLayout.ts (180ms enter/exit, DP line wrap),
+ * squircle pill backdrop, and Parakeet-style word-level AE 2020 Text Animator highlights.
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+var CAPTION_DEFAULT_FONT_SIZE = 30.0;
+var CAPTION_DEFAULT_MAX_WIDTH = 62.0;
+var CAPTION_LINE_HEIGHT = 1.32;
+var CAPTION_ENTER_MS = 180.0;
+var CAPTION_EXIT_MS = 180.0;
+var CAPTION_BLOCK_GAP_BREAK_MS = 500.0;
+
+function getCaptionScaledFontSize(fontSize, compWidth, maxWidthPct) {
+    var refW = 1920.0 * (CAPTION_DEFAULT_MAX_WIDTH / 100.0);
+    var targetW = Math.max(1.0, compWidth * (maxWidthPct / 100.0));
+    return Math.max(14.0, fontSize * (targetW / refW));
+}
+
+function getCaptionPadding(scaledFontSize) {
+    return { x: scaledFontSize * 1.1, y: scaledFontSize * 0.78 };
+}
+
+function getCaptionScaledRadius(boxRadius, scaledFontSize) {
+    return Math.max(0.0, boxRadius * (scaledFontSize / CAPTION_DEFAULT_FONT_SIZE));
+}
+
+function getCaptionAnimTransform(animationStyle, enterProgress, exitProgress, willDisappear) {
+    var v = Math.min(clampNum(enterProgress, 0, 1), clampNum(exitProgress, 0, 1));
+    var op = 1.0, ty = 0.0, sc = 1.0;
+    if (animationStyle === "fade") {
+        op = 0.30 + v * 0.70;
+    } else if (animationStyle === "rise") {
+        op = 0.25 + v * 0.75;
+        ty = (1.0 - v) * 18.0;
+        sc = 0.985 + v * 0.015;
+    } else if (animationStyle === "pop") {
+        op = 0.35 + v * 0.65;
+        ty = (1.0 - v) * 8.0;
+        sc = 0.94 + v * 0.06;
+    }
+    if (willDisappear && animationStyle !== "none") {
+        op = op * clampNum(exitProgress, 0, 1);
+    }
+    return { opacity: op * 100.0, translateY: ty, scale: sc * 100.0 };
+}
+
+// Parse SRT timestamp "HH:MM:SS,mmm" or "HH:MM:SS.mmm" -> ms
+function parseSrtTimeToMs(str) {
+    var m = trimStr(str).match(/^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})$/);
+    if (!m) return null;
+    return parseInt(m[1], 10) * 3600000 + parseInt(m[2], 10) * 60000 + parseInt(m[3], 10) * 1000 + parseInt(m[4], 10);
+}
+
+function parseSrtContentToCues(srtText) {
+    if (!srtText) return [];
+    var blocks = String(srtText).replace(/^\uFEFF/, "").split(/\r?\n\r?\n/);
+    var cues = [];
+    for (var i = 0; i < blocks.length; i++) {
+        var lines = blocks[i].split(/\r?\n/);
+        var timingIdx = -1;
+        for (var l = 0; l < lines.length; l++) {
+            if (lines[l].indexOf("-->") >= 0) { timingIdx = l; break; }
+        }
+        if (timingIdx < 0) continue;
+        var parts = lines[timingIdx].split("-->");
+        var sMs = parseSrtTimeToMs(parts[0]);
+        var eMs = parseSrtTimeToMs(parts[1]);
+        if (sMs === null || eMs === null || eMs <= sMs) continue;
+        var textLines = [];
+        for (var t = timingIdx + 1; t < lines.length; t++) {
+            var lt = trimStr(lines[t]);
+            if (lt.length > 0) textLines.push(lt);
+        }
+        var txt = textLines.join(" ");
+        if (!txt) continue;
+        cues.push({ id: "caption-" + (cues.length + 1), startMs: sMs, endMs: eMs, text: txt });
+    }
+    return cues;
+}
+
+function parseCaptionsJsonToCues(jsonText) {
+    if (!jsonText) return [];
+    var trimmed = trimStr(String(jsonText)).replace(/^\uFEFF/, "");
+    if (trimmed.charAt(0) === "[" || trimmed.charAt(0) === "{") {
+        try {
+            var parsed = JSONParser.parse(trimmed);
+            if (parsed instanceof Array) return parsed;
+            if (parsed && parsed.cues instanceof Array) return parsed.cues;
+            if (parsed && parsed.captions instanceof Array) return parsed.captions;
+        } catch (eJ) {}
+    }
+    return [];
+}
+
+function loadCaptionCuesFromFile(captionFile) {
+    var raw = readTextFileSafe(captionFile);
+    if (!raw) return [];
+    var fromJson = parseCaptionsJsonToCues(raw);
+    if (fromJson.length > 0) return fromJson;
+    return parseSrtContentToCues(trimStr(raw).replace(/^\uFEFF/, ""));
+}
+
+// Balanced DP line wrapper (exact Recordly captionLayout.ts cost model, using proportional char width)
+function wrapCaptionCueIntoPages(cue, maxCharsPerLine, maxRows) {
+    var srcWords = [];
+    if (cue.words && cue.words.length > 0) {
+        for (var w = 0; w < cue.words.length; w++) {
+            var cw = cue.words[w];
+            var wt = trimStr(cw.text);
+            if (!wt) continue;
+            srcWords.push({
+                text: wt,
+                startMs: cw.startMs,
+                endMs: cw.endMs,
+                leadingSpace: (w > 0) ? (cw.leadingSpace !== false) : false
+            });
+        }
+    }
+    if (srcWords.length === 0) {
+        var toks = trimStr(cue.text).split(/\s+/);
+        var span = Math.max(1, cue.endMs - cue.startMs);
+        var step = span / Math.max(1, toks.length);
+        for (var ti = 0; ti < toks.length; ti++) {
+            if (!toks[ti]) continue;
+            srcWords.push({
+                text: toks[ti],
+                startMs: Math.round(cue.startMs + ti * step),
+                endMs: Math.round(ti === toks.length - 1 ? cue.endMs : (cue.startMs + (ti + 1) * step)),
+                leadingSpace: ti > 0
+            });
+        }
+    }
+    if (srcWords.length === 0) return [];
+
+    var n = srcWords.length;
+    var limit = Math.max(10, maxCharsPerLine);
+    var bestCost = [];
+    var nextBreak = [];
+    for (var i = 0; i <= n; i++) { bestCost.push(1e18); nextBreak.push(n); }
+    bestCost[n] = 0;
+
+    for (var s = n - 1; s >= 0; s--) {
+        var lineLen = srcWords[s].text.length;
+        for (var e = s; e < n; e++) {
+            if (e > s) lineLen += (srcWords[e].leadingSpace ? 1 : 0) + srcWords[e].text.length;
+            if (lineLen > limit && e > s) break;
+            var slack = Math.max(0, limit - lineLen);
+            var fullness = lineLen / limit;
+            var isLast = (e === n - 1);
+            var pen = isLast ? (slack * slack * 0.18) : (slack * slack + (fullness < 0.72 ? (0.72 - fullness) * 260 : 0));
+            var cand = pen + bestCost[e + 1];
+            if (cand < bestCost[s]) { bestCost[s] = cand; nextBreak[s] = e + 1; }
+        }
+    }
+
+    var lines = [];
+    var cursor = 0;
+    while (cursor < n) {
+        var endEx = Math.max(cursor + 1, nextBreak[cursor]);
+        lines.push(srcWords.slice(cursor, endEx));
+        cursor = endEx;
+    }
+
+    var safeRows = clampNum(Math.round(maxRows || 1), 1, 4);
+    var totalPages = Math.max(1, Math.ceil(lines.length / safeRows));
+    var pages = [];
+    var lIdx = 0, rem = lines.length;
+    for (var p = 0; p < totalPages; p++) {
+        var remPages = totalPages - p;
+        var pSz = Math.min(safeRows, Math.max(1, Math.ceil(rem / remPages)));
+        var pLines = lines.slice(lIdx, lIdx + pSz);
+        lIdx += pLines.length;
+        rem -= pLines.length;
+        if (pLines.length === 0) continue;
+
+        var pageWords = [];
+        var lineTexts = [];
+        for (var li = 0; li < pLines.length; li++) {
+            var lt = "";
+            for (var wi = 0; wi < pLines[li].length; wi++) {
+                var ww = pLines[li][wi];
+                lt += (wi > 0 && ww.leadingSpace ? " " : "") + ww.text;
+                pageWords.push(ww);
+            }
+            lineTexts.push(lt);
+        }
+        pages.push({
+            text: lineTexts.join("\r"),
+            words: pageWords,
+            startMs: pageWords[0].startMs,
+            endMs: pageWords[pageWords.length - 1].endMs
+        });
+    }
+    return pages;
+}
+
+function buildCaptionPagesFromCues(cues, compWidth, capOpts) {
+    var fontSize = capOpts.fontSize !== undefined ? capOpts.fontSize : CAPTION_DEFAULT_FONT_SIZE;
+    var maxWidthPct = capOpts.maxWidth !== undefined ? capOpts.maxWidth : CAPTION_DEFAULT_MAX_WIDTH;
+    var maxRows = capOpts.maxRows !== undefined ? capOpts.maxRows : 1;
+    var scaledFs = getCaptionScaledFontSize(fontSize, compWidth, maxWidthPct);
+    var pad = getCaptionPadding(scaledFs);
+    var textMaxW = Math.max(scaledFs * 4.0, compWidth * (maxWidthPct / 100.0) - pad.x * 2.0);
+    var approxCharsPerLine = Math.max(12, Math.floor(textMaxW / (scaledFs * 0.56)));
+
+    var allPages = [];
+    for (var i = 0; i < cues.length; i++) {
+        var cuePages = wrapCaptionCueIntoPages(cues[i], approxCharsPerLine, maxRows);
+        for (var p = 0; p < cuePages.length; p++) allPages.push(cuePages[p]);
+    }
+    return allPages;
+}
+
+function buildCaptionsRig(comp, activeTimeMapFn, compDuration, options) {
+    var capOpts = options.captions || {};
+    if (!capOpts.enabled) return null;
+
+    var cues = capOpts.cues || [];
+    if (cues.length === 0 && capOpts.file && capOpts.file.exists) {
+        cues = loadCaptionCuesFromFile(capOpts.file);
+    }
+    if (!cues || cues.length === 0) return null;
+
+    var compW = comp.width;
+    var compH = comp.height;
+    var fontSize = capOpts.fontSize !== undefined ? capOpts.fontSize : CAPTION_DEFAULT_FONT_SIZE;
+    var maxWidthPct = capOpts.maxWidth !== undefined ? capOpts.maxWidth : CAPTION_DEFAULT_MAX_WIDTH;
+    var bottomOffsetPct = capOpts.bottomOffset !== undefined ? capOpts.bottomOffset : 3;
+    var boxRadius = capOpts.boxRadius !== undefined ? capOpts.boxRadius : 17.5;
+    var bgOpacity = capOpts.backgroundOpacity !== undefined ? capOpts.backgroundOpacity : 0.90;
+    var animStyle = capOpts.animationStyle || "fade";
+    var kineticMode = capOpts.kineticWordHighlight !== false;
+    var textRgb = hexToRgb(capOpts.textColor || "#FFFFFF");
+    var inactiveRgb = hexToRgb(capOpts.inactiveTextColor || "#A3A3A3");
+    var activeRgb = hexToRgb(capOpts.highlightColor || "#60A5FA");
+
+    var scaledFs = getCaptionScaledFontSize(fontSize, compW, maxWidthPct);
+    var pages = buildCaptionPagesFromCues(cues, compW, capOpts);
+    if (pages.length === 0) return null;
+
+    // 1. Captions Controller Null
+    var capCtrlName = "TraceMotion_Captions_Controller";
+    var capCtrl = comp.layers.addNull();
+    capCtrl.name = capCtrlName;
+    capCtrl.guideLayer = true;
+
+    function addCapSlider(name, val) {
+        var ef = capCtrl.property("ADBE Effect Parade").addProperty("ADBE Slider Control");
+        ef.name = name;
+        SafeProp.setValue(capCtrl.effect(name)("Slider"), val);
+    }
+    function addCapCheck(name, val) {
+        var ef = capCtrl.property("ADBE Effect Parade").addProperty("ADBE Checkbox Control");
+        ef.name = name;
+        SafeProp.setValue(capCtrl.effect(name)("Checkbox"), val ? 1 : 0);
+    }
+    function addCapColor(name, rgb) {
+        var ef = capCtrl.property("ADBE Effect Parade").addProperty("ADBE Color Control");
+        ef.name = name;
+        SafeProp.setValue(capCtrl.effect(name)("Color"), [rgb[0], rgb[1], rgb[2], 1.0]);
+    }
+
+    addCapSlider("Font Size", fontSize);
+    addCapSlider("Bottom Offset (%)", bottomOffsetPct);
+    addCapSlider("Max Width (%)", maxWidthPct);
+    addCapSlider("Box Radius (px)", boxRadius);
+    addCapSlider("BG Opacity (%)", bgOpacity * 100.0);
+    addCapSlider("Active Word Index", 0);
+    addCapCheck("Kinetic Word Highlight", kineticMode);
+    addCapColor("Text Color", textRgb);
+    addCapColor("Inactive Word Color", inactiveRgb);
+    addCapColor("Active Word Color", activeRgb);
+
+    // 2. AE Text Layer with Source Text keyframes + 180ms enter/exit animations
+    var txtLayer = comp.layers.addText("");
+    txtLayer.name = "TraceMotion_Captions_Text";
+
+    var srcTextProp = txtLayer.property("ADBE Text Properties").property("ADBE Text Document");
+    var wordIdxProp = capCtrl.effect("Active Word Index")("Slider");
+    var opProp = txtLayer.transform.opacity;
+    var scProp = txtLayer.transform.scale;
+    var yOffProp = null;
+
+    var yOffFx = capCtrl.property("ADBE Effect Parade").addProperty("ADBE Slider Control");
+    yOffFx.name = "Anim Offset Y";
+    yOffProp = capCtrl.effect("Anim Offset Y")("Slider");
+
+    function makeDoc(str) {
+        var td = new TextDocument(str);
+        try {
+            td.fontSize = Math.round(scaledFs);
+            td.fillColor = textRgb;
+            td.justification = ParagraphJustification.CENTER_JUSTIFY;
+            td.leading = Math.round(scaledFs * CAPTION_LINE_HEIGHT);
+            td.applyFill = true;
+            td.applyStroke = false;
+            if (capOpts.fontFamily) td.font = capOpts.fontFamily;
+        } catch (eTd) {}
+        return td;
+    }
+
+    srcTextProp.setValueAtTime(0, makeDoc(""));
+    wordIdxProp.setValueAtTime(0, 0);
+    opProp.setValueAtTime(0, 0);
+    scProp.setValueAtTime(0, [100, 100]);
+    yOffProp.setValueAtTime(0, 0);
+
+    var enterSec = CAPTION_ENTER_MS / 1000.0;
+    var exitSec = CAPTION_EXIT_MS / 1000.0;
+
+    for (var pi = 0; pi < pages.length; pi++) {
+        var pg = pages[pi];
+        var nextPg = (pi + 1 < pages.length) ? pages[pi + 1] : null;
+        var gapToNextMs = nextPg ? (nextPg.startMs - pg.endMs) : 99999;
+        var willDisappear = (gapToNextMs >= CAPTION_BLOCK_GAP_BREAK_MS);
+
+        var tStart = clampNum(activeTimeMapFn(pg.startMs / 1000.0).compSec, 0, compDuration);
+        var tEnd = clampNum(activeTimeMapFn(pg.endMs / 1000.0).compSec, tStart + 0.05, compDuration);
+        var spanSec = tEnd - tStart;
+        var effEnter = Math.min(enterSec, spanSec * 0.45);
+        var effExit = Math.min(exitSec, spanSec * 0.45);
+
+        srcTextProp.setValueAtTime(tStart, makeDoc(pg.text));
+        if (willDisappear) {
+            srcTextProp.setValueAtTime(Math.min(compDuration, tEnd + 0.01), makeDoc(""));
+        }
+
+        // Keyframe 1:1 Recordly enter/exit transform curves
+        var startState = getCaptionAnimTransform(animStyle, 0, 1, false);
+        var midState = getCaptionAnimTransform(animStyle, 1, 1, false);
+        var endState = getCaptionAnimTransform(animStyle, 1, 0, willDisappear);
+
+        opProp.setValueAtTime(tStart, startState.opacity);
+        opProp.setValueAtTime(tStart + effEnter, midState.opacity);
+        if (tEnd - effExit > tStart + effEnter + 0.01) {
+            opProp.setValueAtTime(tEnd - effExit, midState.opacity);
+        }
+        opProp.setValueAtTime(tEnd, willDisappear ? 0.0 : endState.opacity);
+
+        scProp.setValueAtTime(tStart, [startState.scale, startState.scale]);
+        scProp.setValueAtTime(tStart + effEnter, [midState.scale, midState.scale]);
+        if (tEnd - effExit > tStart + effEnter + 0.01) {
+            scProp.setValueAtTime(tEnd - effExit, [midState.scale, midState.scale]);
+        }
+        scProp.setValueAtTime(tEnd, [endState.scale, endState.scale]);
+
+        yOffProp.setValueAtTime(tStart, startState.translateY);
+        yOffProp.setValueAtTime(tStart + effEnter, midState.translateY);
+        if (tEnd - effExit > tStart + effEnter + 0.01) {
+            yOffProp.setValueAtTime(tEnd - effExit, midState.translateY);
+        }
+        yOffProp.setValueAtTime(tEnd, endState.translateY);
+
+        // Word-level active index keyframes (1-based for AE Expression Selector)
+        for (var wi = 0; wi < pg.words.length; wi++) {
+            var wtSec = clampNum(activeTimeMapFn(pg.words[wi].startMs / 1000.0).compSec, tStart, tEnd);
+            wordIdxProp.setValueAtTime(wtSec, wi + 1);
+        }
+        if (willDisappear) {
+            wordIdxProp.setValueAtTime(Math.min(compDuration, tEnd + 0.01), 0);
+        }
+    }
+
+    for (var wk = 1; wk <= wordIdxProp.numKeys; wk++) {
+        try { wordIdxProp.setInterpolationTypeAtKey(wk, KeyframeInterpolationType.HOLD); } catch (eH) {}
+    }
+
+    // Center anchor + Recordly bottomOffset positioning expression
+    txtLayer.transform.anchorPoint.expression =
+        "var r = sourceRectAtTime(time, false);\n" +
+        "[r.left + r.width / 2.0, r.top + r.height / 2.0];";
+
+    txtLayer.transform.position.expression =
+        "var c = thisComp.layer('" + capCtrlName + "');\n" +
+        "var r = sourceRectAtTime(time, false);\n" +
+        "var fs = " + scaledFs.toFixed(2) + ";\n" +
+        "var padY = fs * 0.78;\n" +
+        "var boxH = Math.max(fs * 1.32, r.height) + padY * 2.0;\n" +
+        "var bOff = c.effect('Bottom Offset (%)')('Slider') / 100.0;\n" +
+        "var yAnim = c.effect('Anim Offset Y')('Slider');\n" +
+        "[thisComp.width / 2.0, thisComp.height - (thisComp.height * bOff) - boxH / 2.0 + yAnim];";
+
+    // Native AE 2020 Text Animators for Kinetic Active Word Highlight (zero plugins!)
+    try {
+        var animators = txtLayer.property("ADBE Text Properties").property("ADBE Text Animators");
+        // Animator 1: Dim upcoming words
+        var dimAnim = animators.addProperty("ADBE Text Animator");
+        dimAnim.name = "Upcoming Words Dim";
+        var dimProps = SafeProp.findFresh(txtLayer, ["ADBE Text Properties", "ADBE Text Animators", "Upcoming Words Dim", "ADBE Text Animator Properties"]);
+        var dimCol = dimProps.addProperty("ADBE Text Fill Color");
+        SafeProp.setExpression(dimCol, "thisComp.layer('" + capCtrlName + "').effect('Inactive Word Color')('Color');");
+        var dimSel = SafeProp.findFresh(txtLayer, ["ADBE Text Properties", "ADBE Text Animators", "Upcoming Words Dim", "ADBE Text Selectors"]).addProperty("ADBE Text Expressible Selector");
+        SafeProp.setValue(dimSel.property("ADBE Text Expressible Based On"), 3); // 3 = Words
+        SafeProp.setExpression(
+            dimSel.property("ADBE Text Expressible Amount"),
+            "var c = thisComp.layer('" + capCtrlName + "');\n" +
+            "var on = c.effect('Kinetic Word Highlight')('Checkbox') == 1;\n" +
+            "var cur = Math.round(c.effect('Active Word Index')('Slider'));\n" +
+            "(on && cur > 0 && textIndex > cur) ? 100 : 0;"
+        );
+
+        // Animator 2: Highlight & subtle scale pop on currently spoken word
+        var hiAnim = animators.addProperty("ADBE Text Animator");
+        hiAnim.name = "Active Word Highlight";
+        var hiProps = SafeProp.findFresh(txtLayer, ["ADBE Text Properties", "ADBE Text Animators", "Active Word Highlight", "ADBE Text Animator Properties"]);
+        var hiCol = hiProps.addProperty("ADBE Text Fill Color");
+        SafeProp.setExpression(hiCol, "thisComp.layer('" + capCtrlName + "').effect('Active Word Color')('Color');");
+        var hiScale = hiProps.addProperty("ADBE Text Scale 3D");
+        SafeProp.setValue(hiScale, [106, 106, 100]);
+        var hiSel = SafeProp.findFresh(txtLayer, ["ADBE Text Properties", "ADBE Text Animators", "Active Word Highlight", "ADBE Text Selectors"]).addProperty("ADBE Text Expressible Selector");
+        SafeProp.setValue(hiSel.property("ADBE Text Expressible Based On"), 3); // 3 = Words
+        SafeProp.setExpression(
+            hiSel.property("ADBE Text Expressible Amount"),
+            "var c = thisComp.layer('" + capCtrlName + "');\n" +
+            "var on = c.effect('Kinetic Word Highlight')('Checkbox') == 1;\n" +
+            "var cur = Math.round(c.effect('Active Word Index')('Slider'));\n" +
+            "(on && cur > 0 && textIndex == cur) ? 100 : 0;"
+        );
+    } catch (eAnim) {}
+
+    // 3. Dynamic Superellipse Squircle Pill Backdrop (n = 4.5, exact 1.1x / 0.78x padding)
+    var bgShape = comp.layers.addShape();
+    bgShape.name = "TraceMotion_Captions_BG";
+    bgShape.transform.anchorPoint.setValue([0, 0]);
+    SafeProp.setExpression(bgShape.transform.position, "thisComp.layer('" + txtLayer.name + "').transform.position;");
+    SafeProp.setExpression(bgShape.transform.scale, "thisComp.layer('" + txtLayer.name + "').transform.scale;");
+    SafeProp.setExpression(
+        bgShape.transform.opacity,
+        "var tL = thisComp.layer('" + txtLayer.name + "');\n" +
+        "var r = tL.sourceRectAtTime(time, false);\n" +
+        "var bgOp = thisComp.layer('" + capCtrlName + "').effect('BG Opacity (%)')('Slider') / 100.0;\n" +
+        "(r.width <= 1.0) ? 0.0 : (tL.transform.opacity * bgOp);"
+    );
+
+    var bgGrp = bgShape.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");
+    bgGrp.name = "Caption Pill Squircle";
+    var bgPath = SafeProp.findFresh(bgShape, ["ADBE Root Vectors Group", "Caption Pill Squircle", "ADBE Vectors Group"]).addProperty("ADBE Vector Shape - Group");
+    SafeProp.setExpression(
+        bgPath.property("ADBE Vector Shape"),
+        "var tL = thisComp.layer('" + txtLayer.name + "');\n" +
+        "var c = thisComp.layer('" + capCtrlName + "');\n" +
+        "var r = tL.sourceRectAtTime(time, false);\n" +
+        "var fs = " + scaledFs.toFixed(2) + ";\n" +
+        "var padX = fs * 1.1;\n" +
+        "var padY = fs * 0.78;\n" +
+        "var bw = Math.max(2.0, r.width + padX * 2.0);\n" +
+        "var bh = Math.max(2.0, r.height + padY * 2.0);\n" +
+        "var hw = bw / 2.0, hh = bh / 2.0;\n" +
+        "var rad = Math.max(0.0, c.effect('Box Radius (px)')('Slider') * (fs / 30.0));\n" +
+        "var cr = Math.min(rad, Math.min(hw, hh));\n" +
+        "if (cr <= 0.5) {\n" +
+        "    createPath([[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]], [], [], true);\n" +
+        "} else {\n" +
+        "    var exp = 2.0 / 4.5, segs = 10, pts = [[-hw + cr, -hh]];\n" +
+        "    var corners = [[hw - cr, -hh + cr, -Math.PI/2, 0], [hw - cr, hh - cr, 0, Math.PI/2], [-hw + cr, hh - cr, Math.PI/2, Math.PI], [-hw + cr, -hh + cr, Math.PI, Math.PI*1.5]];\n" +
+        "    for (var ci = 0; ci < 4; ci++) {\n" +
+        "        for (var i = 1; i <= segs; i++) {\n" +
+        "            var a = corners[ci][2] + (corners[ci][3] - corners[ci][2]) * (i / segs);\n" +
+        "            var cs = Math.cos(a), sn = Math.sin(a);\n" +
+        "            var sc = (cs < 0) ? -1 : ((cs > 0) ? 1 : 0);\n" +
+        "            var ss = (sn < 0) ? -1 : ((sn > 0) ? 1 : 0);\n" +
+        "            pts.push([corners[ci][0] + sc * cr * Math.pow(Math.abs(cs), exp), corners[ci][1] + ss * cr * Math.pow(Math.abs(sn), exp)]);\n" +
+        "        }\n" +
+        "    }\n" +
+        "    createPath(pts, [], [], true);\n" +
+        "}"
+    );
+    var bgFill = SafeProp.findFresh(bgShape, ["ADBE Root Vectors Group", "Caption Pill Squircle", "ADBE Vectors Group"]).addProperty("ADBE Vector Graphic - Fill");
+    bgFill.property("ADBE Vector Fill Color").setValue([0.0, 0.0, 0.0, 1.0]);
+
+    txtLayer.moveBefore(bgShape);
+
+    return {
+        controller: capCtrl,
+        textLayer: txtLayer,
+        bgLayer: bgShape,
+        pageCount: pages.length
+    };
+}

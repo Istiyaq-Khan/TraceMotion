@@ -1,0 +1,151 @@
+/**
+ * TraceMotion Module: Frame Tab (Quick Backdrop Tiles, 41 Recordly Wallpapers, Radius, Margin, Shadow)
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+function buildFrameTab(ui) {
+    var st = ui.state;
+    var h = ui.helpers;
+    var tabFrame = ui.scrollViewport.add("group", [0, 0, 314, 270]);
+    tabFrame.orientation = "column";
+    tabFrame.alignChildren = ["fill", "top"];
+    tabFrame.spacing = 7;
+    tabFrame.margins = [0, 2, 0, 8];
+    tabFrame.visible = false;
+
+    var bgHeaderRow = tabFrame.add("group");
+    bgHeaderRow.orientation = "row";
+    bgHeaderRow.alignChildren = ["left", "center"];
+    var bgSelectLbl = bgHeaderRow.add("statictext", undefined, "Backdrop Wallpaper");
+    try { bgSelectLbl.graphics.font = ui.fonts.bold10; } catch (e) {}
+    var bgActiveValLbl = bgHeaderRow.add("statictext", undefined, getWallpaperMeta(st.currentBgKey).label);
+    bgActiveValLbl.alignment = ["right", "center"];
+    try { bgActiveValLbl.graphics.foregroundColor = bgActiveValLbl.graphics.newPen(bgActiveValLbl.graphics.PenType.SOLID_COLOR, [0.42, 0.72, 1.0, 1.0], 1); } catch (e) {}
+
+    var tileRow1 = tabFrame.add("group");
+    tileRow1.orientation = "row";
+    tileRow1.alignment = ["fill", "top"];
+    tileRow1.spacing = 4;
+    var btnBgTahoe = tileRow1.add("button", undefined, "Tahoe Light");
+    var btnBgMidnight = tileRow1.add("button", undefined, "Midnight");
+    var btnBgAzure = tileRow1.add("button", undefined, "Azure");
+
+    var tileRow2 = tabFrame.add("group");
+    tileRow2.orientation = "row";
+    tileRow2.alignment = ["fill", "top"];
+    tileRow2.spacing = 4;
+    var btnBgCherry = tileRow2.add("button", undefined, "Cherry Pop");
+    var btnBgStudio = tileRow2.add("button", undefined, "Dark Studio");
+    var btnBgNone = tileRow2.add("button", undefined, "None");
+
+    var bgItemsList = [], bgKeysList = [], initBgIdx = 0;
+    for (var wp = 0; wp < RECORDLY_WALLPAPERS.length; wp++) {
+        bgItemsList.push(RECORDLY_WALLPAPERS[wp].label);
+        bgKeysList.push(RECORDLY_WALLPAPERS[wp].filename);
+        if (RECORDLY_WALLPAPERS[wp].filename === st.currentBgKey || RECORDLY_WALLPAPERS[wp].id === st.currentBgKey) {
+            initBgIdx = wp;
+        }
+    }
+    var bgDropdown = tabFrame.add("dropdownlist", undefined, bgItemsList);
+    bgDropdown.selection = initBgIdx;
+
+    var isSyncingBg = false;
+    function setBackdropKey(key, fromDropdown) {
+        if (isSyncingBg) return;
+        isSyncingBg = true;
+        try {
+            st.currentBgKey = key;
+            bgActiveValLbl.text = getWallpaperMeta(st.currentBgKey).label;
+            if (!fromDropdown) {
+                for (var bi = 0; bi < bgKeysList.length; bi++) {
+                    if (bgKeysList[bi] === key) { bgDropdown.selection = bi; break; }
+                }
+            }
+            savePref("selectedBgKey", st.currentBgKey);
+            h.refreshPreviewAssets();
+            h.redrawPreview();
+        } finally {
+            isSyncingBg = false;
+        }
+    }
+
+    btnBgTahoe.onClick = function () { setBackdropKey("tahoe-light.jpg", false); };
+    btnBgMidnight.onClick = function () { setBackdropKey("midnight-8.jpg", false); };
+    btnBgAzure.onClick = function () { setBackdropKey("sequoia-blue.jpg", false); };
+    btnBgCherry.onClick = function () { setBackdropKey("cherrypop.jpg", false); };
+    btnBgStudio.onClick = function () { setBackdropKey("dark-studio", false); };
+    btnBgNone.onClick = function () { setBackdropKey("none", false); };
+    bgDropdown.onChange = function () {
+        if (bgDropdown.selection) setBackdropKey(bgKeysList[bgDropdown.selection.index], true);
+    };
+
+    var radRow = tabFrame.add("group");
+    radRow.orientation = "row"; radRow.alignChildren = ["fill", "center"]; radRow.spacing = 6;
+    var radLbl = radRow.add("statictext", undefined, "Corner Radius:"); radLbl.preferredSize.width = 84;
+    var radSlider = radRow.add("slider", undefined, st.currentCornerRadius, 0, 48); radSlider.minimumSize = [40, 18];
+    var radValTxt = radRow.add("statictext", undefined, st.currentCornerRadius + "px"); radValTxt.preferredSize.width = 38;
+    radSlider.onChanging = function () {
+        st.currentCornerRadius = Math.round(radSlider.value);
+        radValTxt.text = st.currentCornerRadius + "px";
+        savePref("selectedCornerRadius", st.currentCornerRadius.toString());
+        h.redrawPreview();
+    };
+
+    var marginRow = tabFrame.add("group");
+    marginRow.orientation = "row"; marginRow.alignChildren = ["fill", "center"]; marginRow.spacing = 6;
+    var marginLbl = marginRow.add("statictext", undefined, "Window Margin:"); marginLbl.preferredSize.width = 84;
+    var marginSlider = marginRow.add("slider", undefined, st.currentMargin, 0, 25); marginSlider.minimumSize = [40, 18];
+    var marginValTxt = marginRow.add("statictext", undefined, st.currentMargin + "%"); marginValTxt.preferredSize.width = 38;
+    marginSlider.onChanging = function () {
+        st.currentMargin = Math.round(marginSlider.value);
+        marginValTxt.text = st.currentMargin + "%";
+        savePref("selectedMargin", st.currentMargin.toString());
+        h.redrawPreview();
+    };
+
+    var shRow = tabFrame.add("group");
+    shRow.orientation = "row"; shRow.alignChildren = ["fill", "center"]; shRow.spacing = 6;
+    var shLbl = shRow.add("statictext", undefined, "Drop Shadow:"); shLbl.preferredSize.width = 84;
+    var shSlider = shRow.add("slider", undefined, st.currentShadow, 0, 100); shSlider.minimumSize = [40, 18];
+    var shValTxt = shRow.add("statictext", undefined, st.currentShadow + "%"); shValTxt.preferredSize.width = 38;
+    shSlider.onChanging = function () {
+        st.currentShadow = Math.round(shSlider.value);
+        shValTxt.text = st.currentShadow + "%";
+        savePref("selectedShadow", st.currentShadow.toString());
+        h.redrawPreview();
+    };
+
+    ui.refs.tabFrame = tabFrame;
+    ui.refs.tileRow1 = tileRow1;
+    ui.refs.tileRow2 = tileRow2;
+    ui.refs.bgDropdown = bgDropdown;
+    ui.refs.radSlider = radSlider;
+    ui.refs.marginSlider = marginSlider;
+    ui.refs.shSlider = shSlider;
+
+    return {
+        group: tabFrame,
+        layout: function (safeW) {
+            h.setCtrlBoxWidth(bgHeaderRow, safeW, 18);
+            var bgValW = Math.min(124, Math.max(76, Math.round(safeW * 0.38)));
+            h.setCtrlBoxWidth(bgSelectLbl, Math.max(60, safeW - bgValW - 6), 18);
+            h.setCtrlBoxWidth(bgActiveValLbl, bgValW, 18);
+            try { bgActiveValLbl.justify = "right"; } catch (eBJ) {}
+            h.setRowEqualButtons(tileRow1, [btnBgTahoe, btnBgMidnight, btnBgAzure], safeW, 4, 24);
+            h.setRowEqualButtons(tileRow2, [btnBgCherry, btnBgStudio, btnBgNone], safeW, 4, 24);
+            h.setCtrlBoxWidth(bgDropdown, safeW, 24);
+
+            var frLblW = (safeW < 210) ? 72 : 84;
+            var frSldW = Math.max(40, safeW - frLblW - 38 - 12);
+            h.setCtrlBoxWidth(radRow, safeW, 20); h.setCtrlBoxWidth(radLbl, frLblW, 18); h.setCtrlBoxWidth(radSlider, frSldW, 18); h.setCtrlBoxWidth(radValTxt, 38, 18);
+            h.setCtrlBoxWidth(marginRow, safeW, 20); h.setCtrlBoxWidth(marginLbl, frLblW, 18); h.setCtrlBoxWidth(marginSlider, frSldW, 18); h.setCtrlBoxWidth(marginValTxt, 38, 18);
+            h.setCtrlBoxWidth(shRow, safeW, 20); h.setCtrlBoxWidth(shLbl, frLblW, 18); h.setCtrlBoxWidth(shSlider, frSldW, 18); h.setCtrlBoxWidth(shValTxt, 38, 18);
+        },
+        reset: function () {
+            setBackdropKey("tahoe-light.jpg", false);
+            st.currentCornerRadius = 20; radSlider.value = 20; radValTxt.text = "20px"; savePref("selectedCornerRadius", "20");
+            st.currentMargin = 12; marginSlider.value = 12; marginValTxt.text = "12%"; savePref("selectedMargin", "12");
+            st.currentShadow = 65; shSlider.value = 65; shValTxt.text = "65%"; savePref("selectedShadow", "65");
+        }
+    };
+}

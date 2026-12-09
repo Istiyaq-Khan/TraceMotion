@@ -1,0 +1,679 @@
+/**
+ * TraceMotion Module: Core Motion Rig Generator & Live In-Place Controller Updater
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+function createProceduralCursorLayer(comp, cursorMaster, baseCursorHeight, enableMotionBlur) {
+    var shapeLayer = comp.layers.addShape();
+    shapeLayer.name = "Cursor_arrow";
+    shapeLayer.parent = cursorMaster;
+    shapeLayer.motionBlur = enableMotionBlur;
+    shapeLayer.transform.anchorPoint.setValue([0, 0]);
+    shapeLayer.transform.position.setValue([0, 0]);
+
+    var scale = baseCursorHeight / 24.0;
+    var grp = shapeLayer.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");
+    grp.name = "Pointer Arrow";
+
+    var pathGrp = SafeProp.findFresh(shapeLayer, ["ADBE Root Vectors Group", "Pointer Arrow", "ADBE Vectors Group"]).addProperty("ADBE Vector Shape - Group");
+    var arrowShape = new Shape();
+    arrowShape.vertices = [
+        [0, 0], [0, 20 * scale], [5.2 * scale, 15.6 * scale], [8.8 * scale, 22.8 * scale],
+        [11.4 * scale, 21.4 * scale], [7.8 * scale, 14.2 * scale], [14.2 * scale, 14.2 * scale]
+    ];
+    arrowShape.closed = true;
+    pathGrp.property("ADBE Vector Shape").setValue(arrowShape);
+
+    var fill = SafeProp.findFresh(shapeLayer, ["ADBE Root Vectors Group", "Pointer Arrow", "ADBE Vectors Group"]).addProperty("ADBE Vector Graphic - Fill");
+    fill.property("ADBE Vector Fill Color").setValue([1.0, 1.0, 1.0, 1.0]);
+
+    var stroke = SafeProp.findFresh(shapeLayer, ["ADBE Root Vectors Group", "Pointer Arrow", "ADBE Vectors Group"]).addProperty("ADBE Vector Graphic - Stroke");
+    stroke.property("ADBE Vector Stroke Color").setValue([0.07, 0.08, 0.10, 1.0]);
+    stroke.property("ADBE Vector Stroke Width").setValue(Math.max(1.2, 1.6 * scale));
+    return shapeLayer;
+}
+
+function updateActiveTraceMotionRig(comp, options) {
+    if (!safeIsValid(comp)) return false;
+    var controller = comp.layer("TraceMotion_Camera_Controller");
+    if (!safeIsValid(controller)) return false;
+
+    try {
+        app.beginUndoGroup("Update TraceMotion Rig");
+        if (options.canvasMargin !== undefined) SafeProp.setValue(controller.effect("Canvas Margin")("Slider"), options.canvasMargin);
+        if (options.cornerRadius !== undefined) SafeProp.setValue(controller.effect("Corner Radius")("Slider"), options.cornerRadius);
+        if (options.shadowIntensity !== undefined) SafeProp.setValue(controller.effect("Shadow Intensity")("Slider"), options.shadowIntensity);
+        if (options.swayAmount !== undefined) SafeProp.setValue(controller.effect("Cursor Sway")("Slider"), options.swayAmount);
+        if (options.syncOffsetMs !== undefined) {
+            try { SafeProp.setValue(controller.effect("Cursor Sync Offset (ms)")("Slider"), options.syncOffsetMs); } catch (eS) {}
+        }
+
+        // Update Webcam Controller sliders in-place if present
+        var wbCtrl = comp.layer("TraceMotion_Webcam_Controller");
+        if (safeIsValid(wbCtrl) && options.webcam) {
+            var wb = options.webcam;
+            var coords = getWebcamPositionCoords(wb.positionPreset || "bottom-right", wb.positionX, wb.positionY);
+            if (wb.width !== undefined) SafeProp.setValue(wbCtrl.effect("Width (%)")("Slider"), wb.width);
+            if (wb.height !== undefined) SafeProp.setValue(wbCtrl.effect("Height (%)")("Slider"), wb.height);
+            if (wb.roundness !== undefined) SafeProp.setValue(wbCtrl.effect("Roundness (%)")("Slider"), wb.roundness);
+            if (wb.margin !== undefined) SafeProp.setValue(wbCtrl.effect("Margin (px)")("Slider"), wb.margin);
+            if (wb.shadow !== undefined) SafeProp.setValue(wbCtrl.effect("Shadow (%)")("Slider"), wb.shadow);
+            SafeProp.setValue(wbCtrl.effect("Position X (%)")("Slider"), coords.x * 100.0);
+            SafeProp.setValue(wbCtrl.effect("Position Y (%)")("Slider"), coords.y * 100.0);
+            if (wb.borderWidth !== undefined) SafeProp.setValue(wbCtrl.effect("Border Width (px)")("Slider"), wb.borderWidth);
+            if (wb.reactToZoom !== undefined) SafeProp.setValue(wbCtrl.effect("React to Zoom")("Checkbox"), wb.reactToZoom ? 1 : 0);
+            if (wb.mirror !== undefined) SafeProp.setValue(wbCtrl.effect("Mirror")("Checkbox"), wb.mirror ? 1 : 0);
+            if (wb.enableCursorDodge !== undefined) SafeProp.setValue(wbCtrl.effect("Cursor Dodge")("Checkbox"), wb.enableCursorDodge ? 1 : 0);
+            if (wb.enableEntrancePop !== undefined) SafeProp.setValue(wbCtrl.effect("Entrance Pop")("Checkbox"), wb.enableEntrancePop ? 1 : 0);
+            if (wb.enableAudioPulse !== undefined) SafeProp.setValue(wbCtrl.effect("Audio Pulse")("Checkbox"), wb.enableAudioPulse ? 1 : 0);
+        }
+
+        // Update Captions Controller sliders in-place if present
+        var capCtrl = comp.layer("TraceMotion_Captions_Controller");
+        if (safeIsValid(capCtrl) && options.captions) {
+            var cap = options.captions;
+            if (cap.bottomOffset !== undefined) SafeProp.setValue(capCtrl.effect("Bottom Offset (%)")("Slider"), cap.bottomOffset);
+            if (cap.boxRadius !== undefined) SafeProp.setValue(capCtrl.effect("Box Radius (px)")("Slider"), cap.boxRadius);
+            if (cap.backgroundOpacity !== undefined) SafeProp.setValue(capCtrl.effect("BG Opacity (%)")("Slider"), cap.backgroundOpacity * 100.0);
+            if (cap.kineticWordHighlight !== undefined) SafeProp.setValue(capCtrl.effect("Kinetic Word Highlight")("Checkbox"), cap.kineticWordHighlight ? 1 : 0);
+        }
+
+        app.endUndoGroup();
+        return true;
+    } catch (e) {
+        try { app.endUndoGroup(); } catch (ue) {}
+        return false;
+    }
+}
+
+function buildTraceMotionRig(videoFile, telemetryFile, options) {
+    var proj = ensureProject();
+    var undoStarted = false;
+    var currentStep = "Initializing";
+
+    try {
+        app.beginUndoGroup("Build TraceMotion Rig");
+        undoStarted = true;
+
+        // 1. Read & Parse Telemetry JSON
+        currentStep = "Reading telemetry JSON";
+        if (!telemetryFile || !telemetryFile.exists) {
+            alert("Telemetry JSON file does not exist: " + (telemetryFile ? telemetryFile.fsName : "null"), "TraceMotion Error");
+            return null;
+        }
+        telemetryFile.open("r");
+        var jsonContent = telemetryFile.read();
+        telemetryFile.close();
+
+        var telemetryData = JSONParser.parse(jsonContent);
+        var rawSamplesOrig = telemetryData.samples || [];
+        if (!rawSamplesOrig || rawSamplesOrig.length === 0) {
+            alert("No telemetry samples found in the provided JSON file.", "TraceMotion Error");
+            return null;
+        }
+
+        // 2. Import Video Footage
+        currentStep = "Importing video footage";
+        if (!videoFile || !videoFile.exists) {
+            alert("Video footage file does not exist: " + (videoFile ? videoFile.fsName : "null"), "TraceMotion Error");
+            return null;
+        }
+        var footageItem = proj.importFile(new ImportOptions(videoFile));
+        if (!safeIsValid(footageItem)) {
+            alert("Failed to import video footage into project.", "Import Error");
+            return null;
+        }
+
+        // Coupled-canvas support: if OBS recorded Screen + Webcam side-by-side in one file,
+        // crop screen to telemetryData.webcam.screenRect while extracting webcam from canvasRect!
+        var coupledScreenRect = (telemetryData.webcam && telemetryData.webcam.mode === "coupled-canvas" && telemetryData.webcam.screenRect)
+            ? telemetryData.webcam.screenRect : null;
+        var footageW = (coupledScreenRect && coupledScreenRect.width > 0) ? coupledScreenRect.width : footageItem.width;
+        var footageH = (coupledScreenRect && coupledScreenRect.height > 0) ? coupledScreenRect.height : footageItem.height;
+        var screenOffX = (coupledScreenRect && coupledScreenRect.x) ? coupledScreenRect.x : 0;
+        var screenOffY = (coupledScreenRect && coupledScreenRect.y) ? coupledScreenRect.y : 0;
+
+        var duration = footageItem.duration;
+        var fps = footageItem.frameRate || 60;
+        var frameDurSec = 1.0 / fps;
+        var syncOffsetMs = parseFloat(options.syncOffsetMs) || 0;
+
+        var rawSamples = [];
+        for (var rs = 0; rs < rawSamplesOrig.length; rs++) {
+            var origS = rawSamplesOrig[rs];
+            rawSamples.push({
+                timeMs: Math.max(0, origS.timeMs),
+                cx: origS.cx, cy: origS.cy,
+                cursorType: origS.cursorType || "arrow",
+                interactionType: origS.interactionType || "",
+                isTyping: origS.isTyping === true,
+                isScrolling: origS.isScrolling === true,
+                scrollDelta: origS.scrollDelta, wheelDelta: origS.wheelDelta, deltaY: origS.deltaY,
+                typingX: origS.typingX, typingY: origS.typingY
+            });
+        }
+
+        var enableTypingSpeedup = options.enableTypingSpeedup !== false;
+        var enableTypingZoom = options.enableTypingZoom !== false;
+        var enableScrollSpeedup = options.enableScrollSpeedup !== false;
+        var enableScrollZoom = options.enableScrollZoom !== false;
+
+        currentStep = "Analyzing telemetry interactions";
+        var telemetryAnalysis = detectTelemetryInteractions(rawSamples, duration, {
+            enableTypingSpeedup: enableTypingSpeedup,
+            enableScrollSpeedup: enableScrollSpeedup
+        });
+        var plannedCompDuration = Math.max(0.2, duration - telemetryAnalysis.totalSavedSec);
+
+        // 3. Create Composition
+        currentStep = "Creating composition";
+        var marginPct = clampNum(options.canvasMargin !== undefined ? options.canvasMargin : 12, 0, 30);
+        var marginScaleFactor = 1.0 + (marginPct / 100.0) * 0.5;
+        var compW = Math.round(footageW * marginScaleFactor);
+        var compH = Math.round(footageH * marginScaleFactor);
+        if (compW % 2 !== 0) compW++;
+        if (compH % 2 !== 0) compH++;
+
+        var baseName = footageItem.name.replace(/\.[^\.]+$/, "");
+        var comp = proj.items.addComp(baseName + "_TraceMotion", compW, compH, 1.0, plannedCompDuration, fps);
+        try { comp.openInViewer(); } catch (viewerErr) {}
+        comp.motionBlur = options.enableMotionBlur !== false;
+
+        // 4. Add Background Layer (Supports Images, Video Loop wispysky.mp4, Gradients & None)
+        currentStep = "Creating background layer";
+        var bgLayer = null;
+        var wpKey = options.wallpaper || options.backgroundPreset || "tahoe-light.jpg";
+        if (wpKey !== "none") {
+            var wpMeta = getWallpaperMeta(wpKey);
+            var wpFile = getWallpaperAssetFile(wpMeta && wpMeta.filename ? wpMeta.filename : (wpKey.indexOf(".") > 0 ? wpKey : (wpKey + ".jpg")));
+            if ((!wpFile || !wpFile.exists) && wpKey.indexOf(".") < 0) {
+                wpFile = getWallpaperAssetFile(wpKey + ".mp4") || getWallpaperAssetFile(wpKey + ".jpg");
+            }
+            if (wpFile && wpFile.exists) {
+                try {
+                    var isVideoWp = (wpMeta && wpMeta.isVideo) || /\.(mp4|mov|webm|mkv)$/i.test(wpFile.name);
+                    var wpFootage = proj.importFile(new ImportOptions(wpFile));
+                    if (isVideoWp && wpFootage.mainSource && typeof wpFootage.mainSource.loop !== "undefined") {
+                        var clipDur = (wpFootage.duration && wpFootage.duration > 0.2) ? wpFootage.duration : 5.0;
+                        wpFootage.mainSource.loop = Math.max(1, Math.ceil(plannedCompDuration / clipDur) + 1);
+                    }
+                    bgLayer = comp.layers.add(wpFootage);
+                    bgLayer.name = "TraceMotion_Background [" + wpFootage.name + "]";
+                    bgLayer.outPoint = plannedCompDuration;
+                    if (isVideoWp) { try { bgLayer.audioEnabled = false; } catch (eWpAud) {} }
+                    if (wpFootage.width > 0 && wpFootage.height > 0) {
+                        var coverScale = Math.max((compW / wpFootage.width) * 100.0, (compH / wpFootage.height) * 100.0);
+                        bgLayer.transform.scale.setValue([coverScale, coverScale]);
+                    }
+                    bgLayer.transform.position.setValue([compW / 2, compH / 2]);
+                } catch (eWp) {}
+            }
+            if (!bgLayer) {
+                var bgData = BACKGROUND_PRESETS[wpKey] || { start: wpMeta.start, end: wpMeta.end, isRadial: (wpKey === "dark-studio" || wpKey === "midnight-8.jpg") };
+                bgLayer = comp.layers.addSolid(bgData.start, "TraceMotion_Background", compW, compH, 1.0, plannedCompDuration);
+                var ramp = bgLayer.property("ADBE Effect Parade").addProperty("ADBE Ramp");
+                ramp.name = "Background Gradient";
+                var rStartPt = SafeProp.find(ramp, ["ADBE Ramp-0001", "Start of Ramp"], 1);
+                var rStartCol = SafeProp.find(ramp, ["ADBE Ramp-0002", "Start Color"], 2);
+                var rEndPt = SafeProp.find(ramp, ["ADBE Ramp-0003", "End of Ramp"], 3);
+                var rEndCol = SafeProp.find(ramp, ["ADBE Ramp-0004", "End Color"], 4);
+                var rShape = SafeProp.find(ramp, ["ADBE Ramp-0005", "Ramp Shape"], 5);
+                if (bgData.isRadial) {
+                    SafeProp.setValue(rStartPt, [compW * 0.5, compH * 0.45]);
+                    SafeProp.setValue(rEndPt, [compW * 0.9, compH * 0.9]);
+                    SafeProp.setValue(rShape, 2);
+                } else {
+                    SafeProp.setValue(rStartPt, [compW * 0.2, compH * 0.1]);
+                    SafeProp.setValue(rEndPt, [compW * 0.8, compH * 0.9]);
+                    SafeProp.setValue(rShape, 1);
+                }
+                SafeProp.setValue(rStartCol, bgData.start);
+                SafeProp.setValue(rEndCol, bgData.end);
+            }
+        }
+
+        // 5. Master Camera Rig Null & Controller
+        currentStep = "Creating camera rig & controller";
+        var cameraRig = comp.layers.addNull();
+        cameraRig.name = "TraceMotion_Camera_Rig";
+        cameraRig.guideLayer = true;
+        cameraRig.transform.anchorPoint.setValue([0, 0]);
+        cameraRig.transform.position.setValue([0, 0]);
+
+        var controller = comp.layers.addNull();
+        controller.name = "TraceMotion_Camera_Controller";
+        controller.guideLayer = true;
+
+        controller.property("ADBE Effect Parade").addProperty("ADBE Slider Control").name = "Zoom Scale";
+        controller.property("ADBE Effect Parade").addProperty("ADBE Slider Control").name = "Canvas Margin";
+        controller.property("ADBE Effect Parade").addProperty("ADBE Slider Control").name = "Corner Radius";
+        controller.property("ADBE Effect Parade").addProperty("ADBE Slider Control").name = "Shadow Intensity";
+        controller.property("ADBE Effect Parade").addProperty("ADBE Slider Control").name = "Cursor Sway";
+        controller.property("ADBE Effect Parade").addProperty("ADBE Slider Control").name = "Cursor Sync Offset (ms)";
+        controller.property("ADBE Effect Parade").addProperty("ADBE Point Control").name = "Camera Focus";
+
+        controller.effect("Zoom Scale")("Slider").setValue(100);
+        controller.effect("Canvas Margin")("Slider").setValue(marginPct);
+        controller.effect("Corner Radius")("Slider").setValue(options.cornerRadius !== undefined ? options.cornerRadius : 20);
+        controller.effect("Shadow Intensity")("Slider").setValue(options.shadowIntensity !== undefined ? options.shadowIntensity : 65);
+        controller.effect("Cursor Sway")("Slider").setValue(options.swayAmount !== undefined ? options.swayAmount : 0.4);
+        controller.effect("Cursor Sync Offset (ms)")("Slider").setValue(syncOffsetMs);
+        controller.effect("Camera Focus")("Point").setValue([footageW / 2, footageH / 2]);
+
+        var maxZoomFactor = Math.max(1.0, (options.zoomDepthScale || 1.8));
+        var maxZoomDeltaVal = Math.max(1.0, (maxZoomFactor - 1.0) * 100.0);
+
+        cameraRig.transform.scale.expression =
+            "var ctrl = thisComp.layer('" + controller.name + "');\n" +
+            "var z = ctrl.effect('Zoom Scale')('Slider');\n" +
+            "var m = ctrl.effect('Canvas Margin')('Slider');\n" +
+            "var base = 100.0 * (1.0 - Math.min(0.4, m / 100.0));\n" +
+            "var s = base * (z / 100.0);\n" +
+            "[s, s];";
+
+        cameraRig.transform.position.expression =
+            "var ctrl = thisComp.layer('" + controller.name + "');\n" +
+            "var z = ctrl.effect('Zoom Scale')('Slider');\n" +
+            "var m = ctrl.effect('Canvas Margin')('Slider');\n" +
+            "var focus = ctrl.effect('Camera Focus')('Point');\n" +
+            "var base = 1.0 - Math.min(0.4, m / 100.0);\n" +
+            "var curScale = base * (z / 100.0);\n" +
+            "var stageCenterX = thisComp.width / 2;\n" +
+            "var stageCenterY = thisComp.height / 2;\n" +
+            "var fW = " + footageW + ";\n" +
+            "var fH = " + footageH + ";\n" +
+            "var centerPt = [fW / 2, fH / 2];\n" +
+            "var zMax = 100.0 + " + maxZoomDeltaVal.toFixed(1) + ";\n" +
+            "var zClamped = Math.max(100.0, Math.min(zMax, z));\n" +
+            "var denom = 1.0 - (100.0 / zMax);\n" +
+            "var progress = (z <= 100.01 || denom <= 0.0001) ? 0.0 : Math.max(0.0, Math.min(1.0, (1.0 - (100.0 / zClamped)) / denom));\n" +
+            "var targetFocus = [centerPt[0] + (focus[0] - centerPt[0]) * progress, centerPt[1] + (focus[1] - centerPt[1]) * progress];\n" +
+            "[stageCenterX - targetFocus[0] * curScale, stageCenterY - targetFocus[1] * curScale];";
+
+        // 6. Window Drop Shadow Layer
+        currentStep = "Creating window shadow layer";
+        var shadowLayer = comp.layers.addShape();
+        shadowLayer.name = "TraceMotion_Window_Shadow";
+        shadowLayer.parent = cameraRig;
+        shadowLayer.transform.anchorPoint.setValue([0, 0]);
+        shadowLayer.transform.position.setValue([0, 0]);
+        shadowLayer.transform.scale.setValue([100, 100]);
+
+        var shGrp = shadowLayer.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");
+        shGrp.name = "Shadow Bounds";
+        var shRect = SafeProp.findFresh(shadowLayer, ["ADBE Root Vectors Group", "Shadow Bounds", "ADBE Vectors Group"]).addProperty("ADBE Vector Shape - Rect");
+        shRect.property("ADBE Vector Rect Size").setValue([footageW, footageH]);
+        shRect.property("ADBE Vector Rect Position").setValue([footageW / 2, footageH / 2]);
+        shRect.property("ADBE Vector Rect Roundness").expression = "thisComp.layer('" + controller.name + "').effect('Corner Radius')('Slider');";
+        SafeProp.findFresh(shadowLayer, ["ADBE Root Vectors Group", "Shadow Bounds", "ADBE Vectors Group"]).addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue([1.0, 1.0, 1.0, 1.0]);
+
+        var shSpecs = [
+            { name: "Window Drop Shadow (Ambient)", dist: 16, soft: 48, mult: 0.70 },
+            { name: "Window Drop Shadow (Body)", dist: 6, soft: 16, mult: 0.40 },
+            { name: "Window Drop Shadow (Contact)", dist: 2, soft: 6, mult: 0.25 }
+        ];
+        for (var si = 0; si < shSpecs.length; si++) {
+            var shFx = shadowLayer.property("ADBE Effect Parade").addProperty("ADBE Drop Shadow");
+            shFx.name = shSpecs[si].name;
+            shFx.property("Distance").setValue(shSpecs[si].dist);
+            shFx.property("Softness").setValue(shSpecs[si].soft);
+            shFx.property("Direction").setValue(180);
+            shFx.property("Opacity").expression = "thisComp.layer('" + controller.name + "').effect('Shadow Intensity')('Slider') * " + shSpecs[si].mult.toFixed(2) + ";";
+        }
+
+        // 7. Clean Screen Capture Layer + Unified 2.0x Time Remapping
+        currentStep = "Adding video footage & time remapping";
+        var videoLayer = comp.layers.add(footageItem);
+        videoLayer.name = "Clean_Screen_Capture";
+        videoLayer.parent = cameraRig;
+        videoLayer.startTime = 0;
+        videoLayer.transform.anchorPoint.setValue([screenOffX, screenOffY]);
+        videoLayer.transform.position.setValue([0, 0]);
+        videoLayer.transform.scale.setValue([100, 100]);
+
+        var timeRemapApplied = false;
+        var activeTimeMapFn = function (tSec) { return { compSec: Math.max(0, tSec), isSpeedup: false }; };
+        var compDuration = duration;
+
+        if (telemetryAnalysis.speedupIntervals.length > 0 && telemetryAnalysis.totalSavedSec > 0.05) {
+            try {
+                videoLayer.timeRemapEnabled = true;
+                var trProp = videoLayer.property("ADBE Time Remapping");
+                while (trProp.numKeys > 1) trProp.removeKey(trProp.numKeys);
+                trProp.setValueAtTime(0, 0);
+                var lastMappedEnd = 0;
+                for (var ty = 0; ty < telemetryAnalysis.speedupIntervals.length; ty++) {
+                    var tSeg = telemetryAnalysis.speedupIntervals[ty];
+                    var rawStartSec = clampNum(tSeg.startMs / 1000.0, 0, duration);
+                    var rawEndSec = clampNum(tSeg.endMs / 1000.0, rawStartSec, duration);
+                    var mappedStart = telemetryAnalysis.timeMapFn(rawStartSec).compSec;
+                    var mappedEnd = telemetryAnalysis.timeMapFn(rawEndSec).compSec;
+                    if (mappedStart > 0.001) trProp.setValueAtTime(mappedStart, rawStartSec);
+                    if (mappedEnd > mappedStart + 0.001) { trProp.setValueAtTime(mappedEnd, rawEndSec); lastMappedEnd = mappedEnd; }
+                }
+                if (lastMappedEnd < plannedCompDuration - 0.002) {
+                    trProp.setValueAtTime(plannedCompDuration, Math.max(0, duration - frameDurSec * 0.5));
+                }
+                for (var trk = 1; trk <= trProp.numKeys; trk++) {
+                    try { trProp.setInterpolationTypeAtKey(trk, KeyframeInterpolationType.LINEAR); } catch (eLin) {}
+                }
+                videoLayer.outPoint = plannedCompDuration;
+                timeRemapApplied = true;
+                activeTimeMapFn = telemetryAnalysis.timeMapFn;
+                compDuration = plannedCompDuration;
+            } catch (eTr) {
+                try { videoLayer.timeRemapEnabled = false; } catch (eOff) {}
+                comp.duration = duration; compDuration = duration; timeRemapApplied = false;
+            }
+        } else {
+            comp.duration = duration; compDuration = duration;
+        }
+
+        // 8. Window Matte Shape Layer
+        currentStep = "Creating window matte layer";
+        var matteLayer = comp.layers.addShape();
+        matteLayer.name = "TraceMotion_Window_Matte";
+        matteLayer.parent = cameraRig;
+        matteLayer.transform.anchorPoint.setValue([0, 0]);
+        matteLayer.transform.position.setValue([0, 0]);
+        matteLayer.transform.scale.setValue([100, 100]);
+        matteLayer.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group").name = "Window Matte Shape";
+        var mRect = SafeProp.findFresh(matteLayer, ["ADBE Root Vectors Group", "Window Matte Shape", "ADBE Vectors Group"]).addProperty("ADBE Vector Shape - Rect");
+        mRect.property("ADBE Vector Rect Size").setValue([footageW, footageH]);
+        mRect.property("ADBE Vector Rect Position").setValue([footageW / 2, footageH / 2]);
+        mRect.property("ADBE Vector Rect Roundness").expression = "thisComp.layer('" + controller.name + "').effect('Corner Radius')('Slider');";
+        SafeProp.findFresh(matteLayer, ["ADBE Root Vectors Group", "Window Matte Shape", "ADBE Vectors Group"]).addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue([1.0, 1.0, 1.0, 1.0]);
+        matteLayer.moveBefore(videoLayer);
+        try {
+            if (typeof videoLayer.setTrackMatte === "function" && typeof TrackMatteType !== "undefined") videoLayer.setTrackMatte(matteLayer, TrackMatteType.ALPHA);
+            else videoLayer.trackMatteType = TrackMatteType.ALPHA;
+        } catch (tmErr) { try { videoLayer.trackMatteType = TrackMatteType.ALPHA; } catch (eFb) {} }
+
+        // 9. Spring Cursor Trajectory & Zoom Keyframes
+        currentStep = "Simulating spring cursor trajectory";
+        var feel = options.motionFeel || "natural";
+        var smoothingVal = (feel === "snappy") ? 0.2 : ((feel === "silky") ? 0.85 : ((feel === "raw") ? 0.0 : 0.5));
+        var springConfig = getCursorSpringConfig(smoothingVal);
+        var xSpring = { value: rawSamples[0].cx, velocity: 0, initialized: true };
+        var ySpring = { value: rawSamples[0].cy, velocity: 0, initialized: true };
+        var dtMs = 1000.0 / fps, totalFrames = Math.max(1, Math.ceil(duration * fps));
+        var simulatedPath = [], clickTimeMap = {}, clickSamplesList = [];
+
+        for (var c = 0; c < rawSamples.length; c++) {
+            var sRaw = rawSamples[c];
+            if (sRaw.interactionType === "click" || sRaw.interactionType === "double-click" || sRaw.interactionType === "right-click" || sRaw.interactionType === "middle-click") {
+                clickTimeMap[Math.round(sRaw.timeMs)] = true;
+                clickSamplesList.push(sRaw);
+            }
+        }
+        for (var frame = 0; frame <= totalFrames; frame++) {
+            var timeMs = frame * dtMs;
+            var target = interpolateCursorPosition(rawSamples, timeMs);
+            var smX, smY;
+            if (telemetryAnalysis.isDragAtTime(timeMs)) {
+                xSpring.value = target.cx; xSpring.velocity = 0; ySpring.value = target.cy; ySpring.velocity = 0;
+                smX = target.cx; smY = target.cy;
+            } else {
+                smX = stepSpringValue(xSpring, target.cx, dtMs, springConfig);
+                smY = stepSpringValue(ySpring, target.cy, dtMs, springConfig);
+            }
+            simulatedPath.push({ timeMs: timeMs, timeSec: activeTimeMapFn(timeMs / 1000.0).compSec, cx: smX, cy: smY, isClick: !!clickTimeMap[Math.round(timeMs)] });
+        }
+        var finalKeys = (options.simplificationTolerance > 0) ? rdpSimplify(simulatedPath, options.simplificationTolerance / Math.max(footageW, footageH)) : simulatedPath;
+
+        currentStep = "Generating camera zoom keyframes";
+        var targetZoomScale = Math.max(1.0, (options.zoomDepthScale || 1.8));
+        if (options.zoomMode === "auto-cluster") {
+            var clusters = buildRecordlyZoomClusters(rawSamples, duration, targetZoomScale, telemetryAnalysis.typingIntervals, telemetryAnalysis.scrollIntervals, { includeBaseAutoZoom: true, enableTypingZoom: enableTypingZoom, enableScrollZoom: enableScrollZoom });
+            applyZoomSegmentsToController(controller, clusters, activeTimeMapFn, compDuration, footageW, footageH, targetZoomScale);
+        } else if (options.zoomMode === "continuous") {
+            var curFX = footageW / 2, curFY = footageH / 2, halfX = (footageW / 2) / targetZoomScale, halfY = (footageH / 2) / targetZoomScale;
+            var dbRatio = (options.deadbandMargin || 25) / 100.0, insetX = halfX * 2 * dbRatio, insetY = halfY * 2 * dbRatio;
+            var contZ = controller.effect("Zoom Scale")("Slider"), contP = controller.effect("Camera Focus")("Point");
+            var rampDur = Math.min(0.75, compDuration * 0.22);
+            if (compDuration > 1.0 && targetZoomScale > 1.01) {
+                contZ.setValueAtTime(0, 100); contZ.setValueAtTime(rampDur, targetZoomScale * 100);
+                contZ.setValueAtTime(Math.max(rampDur + 0.05, compDuration - rampDur), targetZoomScale * 100); contZ.setValueAtTime(compDuration, 100);
+                var cDep = new KeyframeEase(0, 36.0), cArr = new KeyframeEase(0, 74.0), cFlat = new KeyframeEase(0, 16.6);
+                SafeProp.setTemporalEase(contZ, 1, cFlat, cDep); SafeProp.setTemporalEase(contZ, 2, cArr, cFlat);
+                SafeProp.setTemporalEase(contZ, 3, cFlat, cDep); SafeProp.setTemporalEase(contZ, 4, cArr, cFlat);
+            } else { contZ.setValue(targetZoomScale * 100); }
+            for (var kIdx = 0; kIdx < finalKeys.length; kIdx++) {
+                var kp = finalKeys[kIdx], ptX = kp.cx * footageW, ptY = kp.cy * footageH, inPrio = false;
+                if (enableTypingZoom) {
+                    for (var tf = 0; tf < telemetryAnalysis.typingIntervals.length; tf++) {
+                        var tSegF = telemetryAnalysis.typingIntervals[tf];
+                        if (kp.timeMs >= tSegF.startMs && kp.timeMs <= tSegF.endMs) {
+                            var cPos = (tSegF.points && tSegF.points.length > 0) ? interpolateCursorPosition(tSegF.points, kp.timeMs) : { cx: tSegF.cx, cy: tSegF.cy };
+                            curFX += (cPos.cx * footageW - curFX) * 0.25; curFY += (cPos.cy * footageH - curFY) * 0.25; inPrio = true; break;
+                        }
+                    }
+                }
+                if (!inPrio && enableScrollZoom) {
+                    for (var sf = 0; sf < telemetryAnalysis.scrollIntervals.length; sf++) {
+                        if (kp.timeMs >= telemetryAnalysis.scrollIntervals[sf].startMs && kp.timeMs <= telemetryAnalysis.scrollIntervals[sf].endMs) {
+                            curFX += (ptX - curFX) * 0.22; curFY += (ptY - curFY) * 0.22; inPrio = true; break;
+                        }
+                    }
+                }
+                if (!inPrio) {
+                    if (ptX < curFX - halfX + insetX) curFX = ptX + (halfX - insetX);
+                    else if (ptX > curFX + halfX - insetX) curFX = ptX - (halfX - insetX);
+                    if (ptY < curFY - halfY + insetY) curFY = ptY + (halfY - insetY);
+                    else if (ptY > curFY + halfY - insetY) curFY = ptY - (halfY - insetY);
+                }
+                curFX = clampNum(curFX, halfX, footageW - halfX); curFY = clampNum(curFY, halfY, footageH - halfY);
+                contP.setValueAtTime(kp.timeSec, [curFX, curFY]);
+            }
+            var eOut = new KeyframeEase(0, 35.0), eIn = new KeyframeEase(0, 65.0);
+            for (var kpi = 1; kpi <= contP.numKeys; kpi++) {
+                try { contP.setInterpolationTypeAtKey(kpi, KeyframeInterpolationType.BEZIER); } catch (eB2) {}
+                SafeProp.setTemporalEase(contP, kpi, eIn, eOut); setLinearSpatialOnly(contP, kpi);
+            }
+        } else if (enableTypingZoom || enableScrollZoom) {
+            var addCl = buildRecordlyZoomClusters(rawSamples, duration, targetZoomScale, telemetryAnalysis.typingIntervals, telemetryAnalysis.scrollIntervals, { includeBaseAutoZoom: false, enableTypingZoom: enableTypingZoom, enableScrollZoom: enableScrollZoom });
+            applyZoomSegmentsToController(controller, addCl, activeTimeMapFn, compDuration, footageW, footageH, targetZoomScale);
+        } else {
+            controller.effect("Zoom Scale")("Slider").setValue(100);
+            controller.effect("Camera Focus")("Point").setValue([footageW / 2, footageH / 2]);
+        }
+
+        // 10. Master Cursor Null, 13-State Stack & 2-Tier Ripples
+        currentStep = "Creating cursor rig & click ripples";
+        var cursorMaster = comp.layers.addNull();
+        cursorMaster.name = "TraceMotion_Cursor_Master";
+        cursorMaster.guideLayer = true;
+        cursorMaster.parent = cameraRig;
+        cursorMaster.transform.anchorPoint.setValue([0, 0]);
+        cursorMaster.motionBlur = options.enableMotionBlur !== false;
+
+        var masterPosProp = cursorMaster.transform.position;
+        for (var f = 0; f < finalKeys.length; f++) masterPosProp.setValueAtTime(finalKeys[f].timeSec, [finalKeys[f].cx * footageW, finalKeys[f].cy * footageH]);
+        for (var ck = 1; ck <= masterPosProp.numKeys; ck++) {
+            try { masterPosProp.setSpatialContinuousAtKey(ck, false); masterPosProp.setSpatialAutoBezierAtKey(ck, false); masterPosProp.setInterpolationTypeAtKey(ck, KeyframeInterpolationType.LINEAR); } catch (e) {}
+        }
+        var syncExpr = "var off = thisComp.layer('" + controller.name + "').effect('Cursor Sync Offset (ms)')('Slider') / 1000.0;\nvalueAtTime(Math.max(0, time - off));";
+        masterPosProp.expression = syncExpr;
+
+        if (options.enableVelocitySway !== false) {
+            cursorMaster.transform.rotation.expression =
+                "var ctrl = thisComp.layer('" + controller.name + "');\n" +
+                "var swayMaxDeg = 10.0 * ctrl.effect('Cursor Sway')('Slider');\n" +
+                "var off = ctrl.effect('Cursor Sync Offset (ms)')('Slider') / 1000.0;\n" +
+                "var tEval = Math.max(0, time - off);\n" +
+                "var vx = transform.position.velocityAtTime(tEval)[0];\n" +
+                "if (vx === 0 && tEval > thisComp.frameDuration) {\n" +
+                "    var dt = thisComp.frameDuration;\n" +
+                "    vx = (transform.position.valueAtTime(tEval)[0] - transform.position.valueAtTime(tEval - dt)[0]) / dt;\n" +
+                "}\n" +
+                "var normVx = Math.max(-1.0, Math.min(1.0, vx / 2200.0));\n" +
+                "-normVx * swayMaxDeg;";
+        }
+
+        if (options.enableClickBounce !== false && clickSamplesList.length > 0) {
+            var scaleProp = cursorMaster.transform.scale;
+            scaleProp.setValue([100, 100]);
+            for (var ci = 0; ci < clickSamplesList.length; ci++) {
+                var mc = activeTimeMapFn(clickSamplesList[ci].timeMs / 1000.0).compSec;
+                if (mc > 0.02) scaleProp.setValueAtTime(mc - 0.016, [100, 100]);
+                scaleProp.setValueAtTime(mc, [100, 100]);
+                scaleProp.setValueAtTime(mc + 0.045, [84.0, 84.0]);
+                scaleProp.setValueAtTime(mc + 0.160, [104.0, 104.0]);
+                scaleProp.setValueAtTime(mc + 0.350, [100, 100]);
+            }
+            scaleProp.expression = syncExpr;
+        }
+
+        var styleKey = options.cursorStyle || "tahoe";
+        var styleDef = CURSOR_MANIFEST[styleKey] || CURSOR_MANIFEST.tahoe;
+        var baseCursorHeight = 32.0 * ((options.cursorScale || 100) / 100.0);
+        var preferSvg = (options.preferVectorSvg !== undefined) ? (options.preferVectorSvg === true) : isSvgImportSupported();
+        var cursorStateLayers = {};
+        var cursorStateNames = ["arrow", "pointer", "text", "crosshair", "open-hand", "closed-hand", "resize-ew", "resize-ns", "resize-nwse", "resize-nesw", "not-allowed", "wait", "help"];
+
+        for (var st = 0; st < cursorStateNames.length; st++) {
+            var stateName = cursorStateNames[st];
+            if (styleDef.cursors && !styleDef.cursors[stateName] && cursorStateLayers.arrow) continue;
+            var assetFile = getCursorAssetFile(styleKey, stateName, preferSvg) || getCursorAssetFile(styleKey, "arrow", preferSvg);
+            if (!assetFile || !assetFile.exists) continue;
+            var cursorItem = null;
+            try { cursorItem = proj.importFile(new ImportOptions(assetFile)); } catch (eCI) {
+                if (preferSvg) {
+                    var fbPng = getCursorAssetFile(styleKey, stateName, false) || getCursorAssetFile(styleKey, "arrow", false);
+                    if (fbPng && fbPng.exists) { assetFile = fbPng; try { cursorItem = proj.importFile(new ImportOptions(assetFile)); } catch (eP) {} }
+                }
+            }
+            if (!cursorItem) continue;
+            var cLayer = comp.layers.add(cursorItem);
+            cLayer.name = "Cursor_" + stateName;
+            cLayer.parent = cursorMaster;
+            cLayer.motionBlur = options.enableMotionBlur !== false;
+            if (assetFile.name && assetFile.name.toLowerCase().indexOf(".svg") > 0) { try { cLayer.collapseTransformation = true; } catch (eCol) {} }
+            var anchorMeta = (styleDef.cursors && styleDef.cursors[stateName]) || { anchorX: 0.34, anchorY: 0.24 };
+            var useAlt = ((anchorMeta.altPng && assetFile.name === anchorMeta.altPng) || (anchorMeta.altSvg && assetFile.name === anchorMeta.altSvg)) && anchorMeta.altAnchorX !== undefined;
+            cLayer.transform.anchorPoint.setValue([cursorItem.width * (useAlt ? anchorMeta.altAnchorX : anchorMeta.anchorX), cursorItem.height * (useAlt ? anchorMeta.altAnchorY : anchorMeta.anchorY)]);
+            cLayer.transform.position.setValue([0, 0]);
+            var targetH = (stateName === "text" || stateName.indexOf("resize") >= 0) ? (baseCursorHeight * 1.15) : baseCursorHeight;
+            var sPct = (targetH / Math.max(1, cursorItem.height)) * 100.0;
+            cLayer.transform.scale.setValue([sPct, sPct]);
+            cursorStateLayers[stateName] = cLayer;
+            cLayer.transform.opacity.setValueAtTime(0, (stateName === "arrow") ? 100.0 : 0.0);
+        }
+        if (getObjectKeys(cursorStateLayers).length === 0) {
+            cursorStateLayers.arrow = createProceduralCursorLayer(comp, cursorMaster, baseCursorHeight, options.enableMotionBlur !== false);
+        }
+        if (options.enableAutoStates !== false && getObjectKeys(cursorStateLayers).length > 1) {
+            var stateRuns = [], curSt = rawSamples[0].cursorType || "arrow", curStMs = rawSamples[0].timeMs;
+            for (var rIdx = 1; rIdx < rawSamples.length; rIdx++) {
+                var sType = rawSamples[rIdx].cursorType || "arrow";
+                if (sType !== curSt) { stateRuns.push({ state: curSt, startSec: activeTimeMapFn(curStMs / 1000.0).compSec }); curSt = sType; curStMs = rawSamples[rIdx].timeMs; }
+            }
+            stateRuns.push({ state: curSt, startSec: activeTimeMapFn(curStMs / 1000.0).compSec });
+            for (var runI = 0; runI < stateRuns.length; runI++) {
+                var actSt = cursorStateLayers[stateRuns[runI].state] ? stateRuns[runI].state : "arrow";
+                for (var sKey in cursorStateLayers) {
+                    if (cursorStateLayers.hasOwnProperty(sKey)) {
+                        var opP = cursorStateLayers[sKey].transform.opacity;
+                        opP.setValueAtTime(stateRuns[runI].startSec, (sKey === actSt) ? 100.0 : 0.0);
+                        try { opP.setInterpolationTypeAtKey(opP.nearestKeyIndex(stateRuns[runI].startSec), KeyframeInterpolationType.HOLD); } catch (eH2) {}
+                    }
+                }
+            }
+            for (var sKey2 in cursorStateLayers) {
+                if (cursorStateLayers.hasOwnProperty(sKey2)) SafeProp.setExpression(cursorStateLayers[sKey2].transform.opacity, syncExpr);
+            }
+        }
+
+        var rippleOption = options.clickEffect || "#2563EB";
+        if (rippleOption !== "none" && clickSamplesList.length > 0) {
+            var rippleLayer = comp.layers.addShape();
+            rippleLayer.name = "TraceMotion_Click_Ripples";
+            rippleLayer.parent = cameraRig;
+            rippleLayer.transform.anchorPoint.setValue([0, 0]);
+            rippleLayer.transform.position.setValue([0, 0]);
+            rippleLayer.transform.scale.setValue([100, 100]);
+            rippleLayer.motionBlur = options.enableMotionBlur !== false;
+
+            var rippleHex = (rippleOption.indexOf("#") === 0) ? rippleOption : (rippleOption === "white" ? "#FFFFFF" : (rippleOption === "emerald" ? "#10B981" : (rippleOption === "amber" ? "#F59E0B" : "#2563EB")));
+            var rgbColor = hexToRgb(rippleHex);
+            var maxRadius = Math.max(40, baseCursorHeight * 1.9);
+            var cEaseOut = new KeyframeEase(0, 88.0), cEaseIn = new KeyframeEase(0, 20.0);
+
+            for (var rc = 0; rc < clickSamplesList.length; rc++) {
+                var cs = clickSamplesList[rc];
+                var mStart = activeTimeMapFn(cs.timeMs / 1000.0).compSec;
+                var isDbl = (cs.interactionType === "double-click");
+                var ringMax = maxRadius * (isDbl ? 2.4 : 2.1), discMax = maxRadius * (isDbl ? 1.05 : 0.9);
+                var simPos = interpolateCursorPosition(simulatedPath, cs.timeMs);
+                var rGrpName = "Ripple_" + (rc + 1);
+                rippleLayer.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group").name = rGrpName;
+                var rTr = SafeProp.findFresh(rippleLayer, ["ADBE Root Vectors Group", rGrpName, "ADBE Vector Transform Group"]);
+                rTr.property("ADBE Vector Position").setValue([(simPos ? simPos.cx : cs.cx) * footageW, (simPos ? simPos.cy : cs.cy) * footageH]);
+                rTr.property("ADBE Vector Anchor").setValue([0, 0]);
+
+                SafeProp.findFresh(rippleLayer, ["ADBE Root Vectors Group", rGrpName, "ADBE Vectors Group"]).addProperty("ADBE Vector Group").name = "Inner_Pop";
+                var inSz = SafeProp.findFresh(rippleLayer, ["ADBE Root Vectors Group", rGrpName, "ADBE Vectors Group", "Inner_Pop", "ADBE Vectors Group"]).addProperty("ADBE Vector Shape - Ellipse").property("ADBE Vector Ellipse Size");
+                inSz.setValueAtTime(0, [0, 0]); if (mStart > frameDurSec) inSz.setValueAtTime(mStart - frameDurSec, [0, 0]);
+                inSz.setValueAtTime(mStart, [4, 4]); inSz.setValueAtTime(mStart + 0.24, [discMax, discMax]); inSz.setValueAtTime(mStart + 0.24 + frameDurSec, [0, 0]);
+                try { inSz.setInterpolationTypeAtKey(inSz.nearestKeyIndex(0), KeyframeInterpolationType.HOLD); SafeProp.setTemporalEase(inSz, inSz.nearestKeyIndex(mStart), cEaseIn, cEaseOut); inSz.expression = syncExpr; } catch (e1) {}
+                var inFill = SafeProp.findFresh(rippleLayer, ["ADBE Root Vectors Group", rGrpName, "ADBE Vectors Group", "Inner_Pop", "ADBE Vectors Group"]).addProperty("ADBE Vector Graphic - Fill");
+                inFill.property("ADBE Vector Fill Color").setValue([rgbColor[0], rgbColor[1], rgbColor[2], 1.0]);
+                var inOp = inFill.property("ADBE Vector Fill Opacity");
+                inOp.setValueAtTime(0, 0); if (mStart > frameDurSec) inOp.setValueAtTime(mStart - frameDurSec, 0);
+                inOp.setValueAtTime(mStart, 42); inOp.setValueAtTime(mStart + 0.24, 0);
+                try { inOp.setInterpolationTypeAtKey(inOp.nearestKeyIndex(0), KeyframeInterpolationType.HOLD); inOp.expression = syncExpr; } catch (e2) {}
+
+                SafeProp.findFresh(rippleLayer, ["ADBE Root Vectors Group", rGrpName, "ADBE Vectors Group"]).addProperty("ADBE Vector Group").name = "Outer_Ring";
+                var outSz = SafeProp.findFresh(rippleLayer, ["ADBE Root Vectors Group", rGrpName, "ADBE Vectors Group", "Outer_Ring", "ADBE Vectors Group"]).addProperty("ADBE Vector Shape - Ellipse").property("ADBE Vector Ellipse Size");
+                outSz.setValueAtTime(0, [0, 0]); if (mStart > frameDurSec) outSz.setValueAtTime(mStart - frameDurSec, [0, 0]);
+                outSz.setValueAtTime(mStart, [6, 6]); outSz.setValueAtTime(mStart + 0.52, [ringMax, ringMax]); outSz.setValueAtTime(mStart + 0.52 + frameDurSec, [0, 0]);
+                try { outSz.setInterpolationTypeAtKey(outSz.nearestKeyIndex(0), KeyframeInterpolationType.HOLD); SafeProp.setTemporalEase(outSz, outSz.nearestKeyIndex(mStart), cEaseIn, cEaseOut); outSz.expression = syncExpr; } catch (e3) {}
+                var outSt = SafeProp.findFresh(rippleLayer, ["ADBE Root Vectors Group", rGrpName, "ADBE Vectors Group", "Outer_Ring", "ADBE Vectors Group"]).addProperty("ADBE Vector Graphic - Stroke");
+                outSt.property("ADBE Vector Stroke Color").setValue([rgbColor[0], rgbColor[1], rgbColor[2], 1.0]);
+                var outW = outSt.property("ADBE Vector Stroke Width"); outW.setValueAtTime(mStart, 4.2); outW.setValueAtTime(mStart + 0.52, 0.5); try { outW.expression = syncExpr; } catch (e4) {}
+                var outOp = outSt.property("ADBE Vector Stroke Opacity");
+                outOp.setValueAtTime(0, 0); if (mStart > frameDurSec) outOp.setValueAtTime(mStart - frameDurSec, 0);
+                outOp.setValueAtTime(mStart, 92); outOp.setValueAtTime(mStart + 0.14, 75); outOp.setValueAtTime(mStart + 0.52, 0);
+                try { outOp.setInterpolationTypeAtKey(outOp.nearestKeyIndex(0), KeyframeInterpolationType.HOLD); outOp.expression = syncExpr; } catch (e5) {}
+            }
+        }
+
+        // 11. Build 1:1 Recordly Webcam Rig Overlay (Above Screen & Cursor, Below Captions)
+        currentStep = "Building webcam overlay rig";
+        var wbMergedOpts = options.webcam ? options.webcam : null;
+        if (wbMergedOpts && wbMergedOpts.enabled && telemetryData.webcam && telemetryData.webcam.mode === "coupled-canvas" && !wbMergedOpts.canvasRect) {
+            wbMergedOpts.mode = "coupled-canvas";
+            wbMergedOpts.canvasRect = telemetryData.webcam.canvasRect;
+        }
+        var webcamResult = wbMergedOpts ? buildWebcamRig(comp, proj, footageItem, controller, telemetryAnalysis, compDuration, fps, { webcam: wbMergedOpts }) : null;
+
+        // 12. Build 1:1 Recordly Auto-Captions Rig (Topmost Overlay)
+        currentStep = "Building auto-captions rig";
+        var captionsResult = options.captions ? buildCaptionsRig(comp, activeTimeMapFn, compDuration, options) : null;
+
+        if (bgLayer) { try { bgLayer.locked = true; } catch (lockErr) {} }
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        if (!options.silent) {
+            alert(
+                "TraceMotion Rig Generated Successfully!\n\n" +
+                "- Comp: " + comp.name + " (" + compW + "x" + compH + " @ " + fps + " FPS)\n" +
+                "- Cursor: " + styleDef.label + " (" + getObjectKeys(cursorStateLayers).length + " states)\n" +
+                "- Smart Zoom: " + targetZoomScale.toFixed(2) + "x (" + options.zoomMode + ")\n" +
+                (webcamResult ? ("- Webcam Overlay: Active (" + (wbMergedOpts.mode || "separate") + ", " + (wbMergedOpts.roundness !== undefined ? wbMergedOpts.roundness : 100) + "% roundness)\n") : "") +
+                (captionsResult ? ("- AI Auto-Captions: " + captionsResult.pageCount + " synced caption page(s)\n") : "") +
+                (timeRemapApplied ? ("- 2.0x Speed-Up Applied: " + telemetryAnalysis.speedupIntervals.length + " segment(s)\n") : ""),
+                "TraceMotion Complete"
+            );
+        }
+        return comp;
+    } catch (e) {
+        if (undoStarted) { try { app.endUndoGroup(); } catch (ue) {} }
+        if (!options.silent) {
+            alert("TraceMotion Build Error at [" + currentStep + "]:\n" + e.toString() + "\nLine: " + (e.line !== undefined ? e.line : "unknown"), "TraceMotion Exception");
+        }
+        throw e;
+    }
+}

@@ -13,12 +13,13 @@ Before picking up an issue or opening a pull request, please review **[problem.m
 ## Repository Architecture
 
 1. **`obs-telemetry-recorder/` (C++20 Native OBS Studio Plugin — Windows x64)**
-   - Hooks into OBS Studio's recording lifecycle (`src/main.cpp`) and captures 60 Hz cursor coordinates, mouse clicks, wheel scrolling, cursor visual states, and privacy-safe keyboard/caret activity (`src/telemetry_worker.cpp`, `include/telemetry_common.hpp`, `include/telemetry_worker.hpp`) into `<video>.cursor.json`.
-2. **`after-effects-importer/` (Adobe After Effects ScriptUI & Rig Generator — Strict ES3 ExtendScript)**
-   - `TraceMotionImporter.jsx` builds a responsive dockable ScriptUI panel (`Setup`, `Cursor`, `Frame`) and generates non-destructive After Effects compositions with damped harmonic oscillator cursor physics, straight-line smart zoom, typing camera follow, 2x Time Remapping, rounded window track mattes, and multi-stage soft drop shadows.
-   - `assets/cursors/` and `assets/wallpapers/` contain cursor packs (`tahoe`, `macos`, `windows11`, `custom`) and backdrop wallpapers.
+   - Hooks into OBS Studio's recording lifecycle (`src/main.cpp`), captures 60 Hz cursor telemetry (`src/telemetry_worker.cpp`, `include/telemetry_common.hpp`, `include/telemetry_worker.hpp`), detects Coupled/Dual-Canvas OBS webcam sources, and supports opt-in Media Foundation H.264 Separate Webcam recording (`src/webcam_recorder.cpp`, `include/webcam_recorder.hpp`) writing `<video>.cursor.json` and `<video>.recordly-session.json`.
+2. **`after-effects-importer/` (Modular Adobe After Effects ScriptUI & Rig Generator — Strict ES3 ExtendScript)**
+   - `TraceMotionImporter.jsx` is a slim entry point loading 13 focused `.jsxinc` modules under `tm_modules/` via `//@include` (`tm_es3_utils`, `tm_config_models`, `tm_icons`, `tm_telemetry`, `tm_rig_webcam`, `tm_rig_captions`, `tm_rig_core`, `tm_tab_setup`, `tm_tab_cursor`, `tm_tab_frame`, `tm_tab_webcam`, `tm_tab_captions`, `tm_ui_navigation`).
+   - `tm_backend/tm_captions_cli.ps1` provides zero-dependency Windows PowerShell 5.1 local model management (`sherpa-onnx` NVIDIA Parakeet CPU + `whisper.cpp`) and Cloud STT API execution.
+   - `assets/cursors/`, `assets/wallpapers/`, and `assets/icons/` contain 13-state cursor packs, 41 Recordly wallpapers, and 2× Retina Lucide PNG icons.
 3. **`scripts/` & `after-effects-importer/test/`**
-   - Node.js ES3 compatibility, layout, rig-generation, and zoom-math test harnesses (`scripts/test_*.js`) run in GitHub Actions CI (`.github/workflows/ci.yml`), plus ExtendScript self-tests (`after-effects-importer/test/`).
+   - Shared `//@include` ES3 validator (`scripts/lib_load_jsx.js`) and 5 Node.js CI test suites (`test_es3_panel.js`, `test_build_rig.js`, `test_zoom_math.js`, `test_webcam_math.js`, `test_captions_pipeline.js`) run in GitHub Actions (`.github/workflows/ci.yml`), plus ExtendScript self-tests (`after-effects-importer/test/`).
 
 ---
 
@@ -47,16 +48,18 @@ Run all CI validation checks from the repository root:
 node scripts/test_es3_panel.js
 node scripts/test_build_rig.js
 node scripts/test_zoom_math.js
+node scripts/test_webcam_math.js
+node scripts/test_captions_pipeline.js
 ```
 
 ### Testing in After Effects
-Copy `after-effects-importer/TraceMotionImporter.jsx` and `after-effects-importer/assets/` into your After Effects `ScriptUI Panels` folder (or run `after-effects-importer/test/Run_TraceMotion_SelfTest.jsx` via `File > Scripts > Run Script File...`).
+Copy `after-effects-importer/TraceMotionImporter.jsx` plus `tm_modules/`, `tm_backend/`, and `assets/` into your After Effects `ScriptUI Panels` folder (or run `after-effects-importer/test/Run_TraceMotion_SelfTest.jsx` via `File > Scripts > Run Script File...`).
 
 ---
 
 ## Coding Standards & Critical Constraints
 
-1. **Strict ECMAScript 3 (ES3) in `TraceMotionImporter.jsx`:**
+1. **Strict ECMAScript 3 (ES3) in `TraceMotionImporter.jsx` & `tm_modules/*.jsxinc`:**
    - Adobe After Effects CC 2020 runs on an ES3 ExtendScript engine.
    - **Never** use ES5/ES6+ syntax (`let`, `const`, arrow functions `=>`, template literals, `Array.prototype.map`/`forEach`/`find`, `Object.keys` without polyfill, trailing commas in literals, etc.).
    - Keep `SafeProp` and `safeIsValid()` checks around After Effects `Property`/`Layer` access to avoid `"Object is invalid"` crashes on stale references after `addProperty()`.

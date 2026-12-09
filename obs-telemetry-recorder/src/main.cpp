@@ -1,5 +1,6 @@
 #include "telemetry_worker.hpp"
 #include "telemetry_geometry.hpp"
+#include "webcam_recorder.hpp"
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -187,6 +188,13 @@ bool IsCaptureSourceId(const std::string& id) {
            id == "game_capture";
 }
 
+bool IsWebcamSourceId(const std::string& id) {
+    return id == "dshow_input" ||
+           id == "av_capture_input" ||
+           id == "v4l2_input" ||
+           id == "video_capture_device";
+}
+
 struct CaptureCandidateSearch {
     uint32_t baseWidth{1920};
     uint32_t baseHeight{1080};
@@ -199,6 +207,11 @@ struct CaptureCandidateSearch {
     tracemotion::CaptureRect bestDesktopRect{};
     tracemotion::DisplayCanvasGeometry bestCanvas{};
     tracemotion::TrackedWindowConfig bestTrackedWindow{};
+    bool hasScreenCanvasRect{false};
+    tracemotion::CanvasRectPx bestScreenCanvasRect{};
+    bool foundWebcam{false};
+    float bestWebcamArea{-1.0f};
+    tracemotion::WebcamTelemetryMetadata bestWebcam{};
 };
 
 void EvaluateSceneItem(obs_sceneitem_t* item, CaptureCandidateSearch& search, float parentOffsetX = 0.0f, float parentOffsetY = 0.0f, float parentScaleX = 1.0f, float parentScaleY = 1.0f) {
@@ -257,6 +270,35 @@ void EvaluateSceneItem(obs_sceneitem_t* item, CaptureCandidateSearch& search, fl
 
     const char* rawId = obs_source_get_id(src);
     const std::string srcId = rawId ? rawId : "";
+
+    // Detect visible OBS webcam sources (Dual-Canvas / Coupled Mode)
+    if (IsWebcamSourceId(srcId)) {
+        const uint32_t wbSrcW = obs_source_get_width(src);
+        const uint32_t wbSrcH = obs_source_get_height(src);
+        const float effW = static_cast<float>(std::max<int>(1, static_cast<int>(wbSrcW > 0 ? wbSrcW : 1280) - std::max(0, xf.cropLeft) - std::max(0, xf.cropRight)));
+        const float effH = static_cast<float>(std::max<int>(1, static_cast<int>(wbSrcH > 0 ? wbSrcH : 720) - std::max(0, xf.cropTop) - std::max(0, xf.cropBottom)));
+        float wbX = 0.0f, wbY = 0.0f, wbW = 0.0f, wbH = 0.0f;
+        tracemotion::ComputeItemCanvasPlacement(effW, effH, xf, wbX, wbY, wbW, wbH);
+        const float area = wbW * wbH;
+        if (!search.foundWebcam || area > search.bestWebcamArea) {
+            const float outScaleX = (search.baseWidth > 0) ? (static_cast<float>(search.outputWidth) / static_cast<float>(search.baseWidth)) : 1.0f;
+            const float outScaleY = (search.baseHeight > 0) ? (static_cast<float>(search.outputHeight) / static_cast<float>(search.baseHeight)) : 1.0f;
+            const char* rawName = obs_source_get_name(src);
+            search.foundWebcam = true;
+            search.bestWebcamArea = area;
+            search.bestWebcam.mode = tracemotion::WebcamMode::CoupledCanvas;
+            search.bestWebcam.sourceName = rawName ? rawName : srcId;
+            search.bestWebcam.width = wbSrcW;
+            search.bestWebcam.height = wbSrcH;
+            search.bestWebcam.hasCanvasRect = true;
+            search.bestWebcam.canvasRect.x = static_cast<int32_t>(std::llround(wbX * outScaleX));
+            search.bestWebcam.canvasRect.y = static_cast<int32_t>(std::llround(wbY * outScaleY));
+            search.bestWebcam.canvasRect.width = static_cast<uint32_t>(std::max<long long>(1LL, std::llround(wbW * outScaleX)));
+            search.bestWebcam.canvasRect.height = static_cast<uint32_t>(std::max<long long>(1LL, std::llround(wbH * outScaleY)));
+        }
+        return;
+    }
+
     if (!IsCaptureSourceId(srcId)) {
         return;
     }
@@ -368,6 +410,8 @@ void EvaluateSceneItem(obs_sceneitem_t* item, CaptureCandidateSearch& search, fl
     const float area = outW * outH;
 
     if (!search.found || area > search.bestArea) {
+        const float outScaleX = (search.baseWidth > 0) ? (static_cast<float>(search.outputWidth) / static_cast<float>(search.baseWidth)) : 1.0f;
+        const float outScaleY = (search.baseHeight > 0) ? (static_cast<float>(search.outputHeight) / static_cast<float>(search.baseHeight)) : 1.0f;
         search.found = true;
         search.bestArea = area;
         search.bestSourceId = srcId;
@@ -375,6 +419,11 @@ void EvaluateSceneItem(obs_sceneitem_t* item, CaptureCandidateSearch& search, fl
         search.bestCanvas = tracemotion::ComputeCanvasMappingFromCaptureItem(
             desktopRect, xf, search.baseWidth, search.baseHeight, search.outputWidth, search.outputHeight);
         search.bestTrackedWindow = trackedWin;
+        search.hasScreenCanvasRect = true;
+        search.bestScreenCanvasRect.x = static_cast<int32_t>(std::llround(outX * outScaleX));
+        search.bestScreenCanvasRect.y = static_cast<int32_t>(std::llround(outY * outScaleY));
+        search.bestScreenCanvasRect.width = static_cast<uint32_t>(std::max<long long>(1LL, std::llround(outW * outScaleX)));
+        search.bestScreenCanvasRect.height = static_cast<uint32_t>(std::max<long long>(1LL, std::llround(outH * outScaleY)));
     }
 }
 
@@ -385,7 +434,8 @@ bool ResolveActiveCaptureCanvasGeometry(
     uint32_t outputHeight,
     tracemotion::DisplayCanvasGeometry& outCanvas,
     tracemotion::TrackedWindowConfig& outTrackedWindow,
-    std::string& outMatchedSourceId
+    std::string& outMatchedSourceId,
+    tracemotion::WebcamTelemetryMetadata& outWebcamMeta
 ) {
     ScopedPerMonitorDpiAwareness dpiGuard;
 
@@ -417,6 +467,14 @@ bool ResolveActiveCaptureCanvasGeometry(
         &search);
 
     obs_source_release(sceneSrc);
+
+    if (search.foundWebcam) {
+        outWebcamMeta = search.bestWebcam;
+        if (search.hasScreenCanvasRect) {
+            outWebcamMeta.hasScreenRect = true;
+            outWebcamMeta.screenRect = search.bestScreenCanvasRect;
+        }
+    }
 
     if (!search.found) {
         return false;
@@ -459,10 +517,12 @@ std::string GetCurrentRecordingOutputPath() {
 
 void OnFrontendEvent(enum obs_frontend_event event, void* /*private_data*/) {
     auto& worker = tracemotion::GetGlobalTelemetryWorker();
+    auto& webcamRec = tracemotion::GetGlobalWebcamRecorder();
+    static tracemotion::WebcamTelemetryMetadata gActiveWebcamMeta{};
 
     switch (event) {
         case OBS_FRONTEND_EVENT_RECORDING_STARTED: {
-            blog(LOG_INFO, "[TraceMotion] OBS Recording Started. Initializing telemetry pipeline...");
+            blog(LOG_INFO, "[TraceMotion] OBS Recording Started. Initializing telemetry & dual-mode webcam pipeline...");
 
             // Query active canvas dimensions with stack-safe oversized buffer
             tracemotion::DisplayCanvasGeometry canvas{};
@@ -499,6 +559,7 @@ void OnFrontendEvent(enum obs_frontend_event event, void* /*private_data*/) {
 
             tracemotion::TrackedWindowConfig trackedWindow{};
             std::string matchedSourceId;
+            gActiveWebcamMeta = tracemotion::WebcamTelemetryMetadata{};
             const bool resolvedSource = ResolveActiveCaptureCanvasGeometry(
                 canvas.sourceWidth,
                 canvas.sourceHeight,
@@ -506,34 +567,50 @@ void OnFrontendEvent(enum obs_frontend_event event, void* /*private_data*/) {
                 canvas.outputHeight,
                 canvas,
                 trackedWindow,
-                matchedSourceId);
+                matchedSourceId,
+                gActiveWebcamMeta);
+
+            // Mode 1 (Separate Synced File): if no OBS scene webcam holds the camera, try opt-in Media Foundation capture
+            if (gActiveWebcamMeta.mode == tracemotion::WebcamMode::None) {
+                webcamRec.Start(outputPath, startPtsNs, gActiveWebcamMeta);
+            } else {
+                blog(LOG_INFO, "[TraceMotion] Detected Coupled-Canvas OBS webcam source '%s' at (%d,%d %ux%u)",
+                     gActiveWebcamMeta.sourceName.c_str(),
+                     gActiveWebcamMeta.canvasRect.x, gActiveWebcamMeta.canvasRect.y,
+                     gActiveWebcamMeta.canvasRect.width, gActiveWebcamMeta.canvasRect.height);
+            }
 
             blog(LOG_INFO,
-                 "[TraceMotion] Target output: %s (Source: %s | CaptureOrigin: %d,%d | CaptureSpan: %ux%u -> Output: %ux%u)",
+                 "[TraceMotion] Target output: %s (Source: %s | CaptureOrigin: %d,%d | CaptureSpan: %ux%u -> Output: %ux%u | Webcam: %s)",
                  outputPath.empty() ? "(pending determination)" : outputPath.c_str(),
                  resolvedSource ? matchedSourceId.c_str() : "default-canvas",
                  canvas.sourceX, canvas.sourceY,
                  canvas.sourceWidth, canvas.sourceHeight,
-                 canvas.outputWidth, canvas.outputHeight);
+                 canvas.outputWidth, canvas.outputHeight,
+                 std::string(tracemotion::ToString(gActiveWebcamMeta.mode)).c_str());
 
-            worker.Start(outputPath, canvas, startPtsNs, trackedWindow);
+            worker.Start(outputPath, canvas, startPtsNs, trackedWindow, gActiveWebcamMeta);
             break;
         }
 
         case OBS_FRONTEND_EVENT_RECORDING_PAUSED: {
-            blog(LOG_INFO, "[TraceMotion] Recording paused. Suspending telemetry logging.");
-            worker.Pause(os_gettime_ns());
+            blog(LOG_INFO, "[TraceMotion] Recording paused. Suspending telemetry & webcam logging.");
+            const uint64_t pauseNs = os_gettime_ns();
+            worker.Pause(pauseNs);
+            webcamRec.Pause(pauseNs);
             break;
         }
 
         case OBS_FRONTEND_EVENT_RECORDING_UNPAUSED: {
-            blog(LOG_INFO, "[TraceMotion] Recording resumed. Resuming telemetry logging.");
-            worker.Resume(os_gettime_ns());
+            blog(LOG_INFO, "[TraceMotion] Recording resumed. Resuming telemetry & webcam logging.");
+            const uint64_t resumeNs = os_gettime_ns();
+            worker.Resume(resumeNs);
+            webcamRec.Resume(resumeNs);
             break;
         }
 
         case OBS_FRONTEND_EVENT_RECORDING_STOPPED: {
-            blog(LOG_INFO, "[TraceMotion] OBS Recording Stopped. Finalizing and writing sidecar JSON...");
+            blog(LOG_INFO, "[TraceMotion] OBS Recording Stopped. Finalizing webcam & writing sidecar JSON...");
 
             std::string finalPath;
             char* lastRecording = obs_frontend_get_last_recording();
@@ -541,6 +618,11 @@ void OnFrontendEvent(enum obs_frontend_event event, void* /*private_data*/) {
                 blog(LOG_INFO, "[TraceMotion] Confirmed recorded file: %s", lastRecording);
                 finalPath = lastRecording;
                 bfree(lastRecording);
+            }
+
+            if (webcamRec.IsRunning()) {
+                webcamRec.Stop(finalPath, gActiveWebcamMeta);
+                worker.SetWebcamMetadata(gActiveWebcamMeta);
             }
 
             worker.Stop(os_gettime_ns(), finalPath);
@@ -558,7 +640,7 @@ void OnFrontendEvent(enum obs_frontend_event event, void* /*private_data*/) {
 extern "C" {
 
 MODULE_EXPORT bool obs_module_load(void) {
-    blog(LOG_INFO, "[TraceMotion] Loading TraceMotion OBS Studio Telemetry Plugin v1.1.0...");
+    blog(LOG_INFO, "[TraceMotion] Loading TraceMotion OBS Studio Telemetry & Dual-Webcam Plugin v2.0.0...");
     obs_frontend_add_event_callback(OnFrontendEvent, nullptr);
     return true;
 }
@@ -566,6 +648,12 @@ MODULE_EXPORT bool obs_module_load(void) {
 MODULE_EXPORT void obs_module_unload(void) {
     blog(LOG_INFO, "[TraceMotion] Unloading TraceMotion OBS Studio Telemetry Plugin...");
     obs_frontend_remove_event_callback(OnFrontendEvent, nullptr);
+
+    auto& webcamRec = tracemotion::GetGlobalWebcamRecorder();
+    if (webcamRec.IsRunning()) {
+        tracemotion::WebcamTelemetryMetadata dummy{};
+        webcamRec.Stop("", dummy);
+    }
 
     auto& worker = tracemotion::GetGlobalTelemetryWorker();
     if (worker.IsRunning()) {

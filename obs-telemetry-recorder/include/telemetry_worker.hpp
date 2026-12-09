@@ -33,7 +33,10 @@ public:
     bool Start(const std::string& outputPath,
                const DisplayCanvasGeometry& canvas,
                uint64_t startPtsNs,
-               const TrackedWindowConfig& trackedWindow = TrackedWindowConfig{});
+               const TrackedWindowConfig& trackedWindow = TrackedWindowConfig{},
+               const WebcamTelemetryMetadata& webcamMeta = WebcamTelemetryMetadata{});
+
+    void SetWebcamMetadata(const WebcamTelemetryMetadata& meta);
 
     /**
      * Pause telemetry capture, matching OBS recording pause.
@@ -81,6 +84,7 @@ private:
     std::string videoOutputPath_;
     DisplayCanvasGeometry canvas_;
     TrackedWindowConfig trackedWindow_{};
+    WebcamTelemetryMetadata webcamMeta_{};
     uint64_t lastWindowRectQueryNs_{0};
     uint64_t startPtsNs_{0};
     uint64_t lastPausePtsNs_{0};

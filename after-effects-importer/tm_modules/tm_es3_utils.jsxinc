@@ -1,0 +1,419 @@
+/**
+ * TraceMotion Module: ES3 Polyfills, Safe AE Property Access, Spring Physics & OS Helpers
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+if (!Object.keys) {
+    Object.keys = function (obj) {
+        var keys = [];
+        for (var prop in obj) {
+            if (Object.prototype.hasOwnProperty.call(obj, prop)) {
+                keys.push(prop);
+            }
+        }
+        return keys;
+    };
+}
+
+if (!Array.prototype.indexOf) {
+    Array.prototype.indexOf = function (searchElement, fromIndex) {
+        var k;
+        if (this === null) throw new TypeError('"this" is null or not defined');
+        var o = Object(this);
+        var len = o.length >>> 0;
+        if (len === 0) return -1;
+        var n = fromIndex | 0;
+        if (Math.abs(n) >= len) n = 0;
+        k = Math.max(n >= 0 ? n : len - Math.abs(n), 0);
+        while (k < len) {
+            if (k in o && o[k] === searchElement) return k;
+            k++;
+        }
+        return -1;
+    };
+}
+
+if (!Array.prototype.filter) {
+    Array.prototype.filter = function (fn, thisArg) {
+        if (this === null) throw new TypeError();
+        var t = Object(this);
+        var len = t.length >>> 0;
+        if (typeof fn !== "function") throw new TypeError();
+        var res = [];
+        for (var i = 0; i < len; i++) {
+            if (i in t) {
+                var val = t[i];
+                if (fn.call(thisArg, val, i, t)) res.push(val);
+            }
+        }
+        return res;
+    };
+}
+
+function getObjectKeys(obj) {
+    if (!obj) return [];
+    var keys = [];
+    for (var prop in obj) {
+        if (Object.prototype.hasOwnProperty.call(obj, prop)) {
+            keys.push(prop);
+        }
+    }
+    return keys;
+}
+
+function safeIsValid(obj) {
+    if (!obj) return false;
+    try {
+        if (typeof isValid === "function") {
+            return isValid(obj);
+        }
+    } catch (e) {}
+    return true;
+}
+
+function clampNum(val, minV, maxV) {
+    if (isNaN(val)) return minV;
+    return Math.min(maxV, Math.max(minV, val));
+}
+
+function trimStr(s) {
+    return String(s || "").replace(/^\s+|\s+$/g, "");
+}
+
+var JSONParser = {
+    parse: function (jsonStr) {
+        if (typeof jsonStr !== "string") return null;
+        var clean = jsonStr.replace(/^\uFEFF/, "");
+        if (typeof JSON !== "undefined" && typeof JSON.parse === "function") {
+            try {
+                return JSON.parse(clean);
+            } catch (e) {}
+        }
+        var filtered = clean
+            .replace(/\\(?:["\\\/bfnrt]|u[0-9a-fA-F]{4})/g, "@")
+            .replace(/"[^"\\\n\r]*"|true|false|null|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?/g, "]")
+            .replace(/(?:^|:|,)(?:[\s\t\r\n]*\[)+/g, "");
+        if (/^[\],:{}\s]*$/.test(filtered)) {
+            return eval("(" + clean + ")");
+        }
+        throw new Error("Invalid JSON format");
+    },
+    stringify: function (val) {
+        if (typeof JSON !== "undefined" && typeof JSON.stringify === "function") {
+            try { return JSON.stringify(val); } catch (e) {}
+        }
+        if (val === null || val === undefined) return "null";
+        var t = typeof val;
+        if (t === "number") return isFinite(val) ? String(val) : "null";
+        if (t === "boolean") return val ? "true" : "false";
+        if (t === "string") {
+            return '"' + val.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+                .replace(/\r/g, "\\r").replace(/\n/g, "\\n").replace(/\t/g, "\\t") + '"';
+        }
+        if (val instanceof Array) {
+            var arrParts = [];
+            for (var i = 0; i < val.length; i++) {
+                arrParts.push(JSONParser.stringify(val[i]));
+            }
+            return "[" + arrParts.join(",") + "]";
+        }
+        if (t === "object") {
+            var objParts = [];
+            for (var k in val) {
+                if (Object.prototype.hasOwnProperty.call(val, k) && val[k] !== undefined) {
+                    objParts.push(JSONParser.stringify(String(k)) + ":" + JSONParser.stringify(val[k]));
+                }
+            }
+            return "{" + objParts.join(",") + "}";
+        }
+        return "null";
+    }
+};
+
+function hexToRgb(hex) {
+    var cleanHex = String(hex || "#2563EB").replace("#", "");
+    if (cleanHex.length === 3) {
+        cleanHex = cleanHex.charAt(0) + cleanHex.charAt(0) +
+                   cleanHex.charAt(1) + cleanHex.charAt(1) +
+                   cleanHex.charAt(2) + cleanHex.charAt(2);
+    }
+    var num = parseInt(cleanHex, 16);
+    if (isNaN(num)) return [0.145, 0.388, 0.922];
+    return [((num >> 16) & 255) / 255.0, ((num >> 8) & 255) / 255.0, (num & 255) / 255.0];
+}
+
+var SafeProp = {
+    find: function (parent, matchNames, fallbackIndex) {
+        if (!safeIsValid(parent)) return null;
+        if (typeof matchNames === "string") matchNames = [matchNames];
+        for (var i = 0; i < matchNames.length; i++) {
+            try {
+                var p = parent.property(matchNames[i]);
+                if (safeIsValid(p)) return p;
+            } catch (e) {}
+        }
+        if (fallbackIndex !== undefined) {
+            try {
+                var pIdx = parent.property(fallbackIndex);
+                if (safeIsValid(pIdx)) return pIdx;
+            } catch (e) {}
+        }
+        return null;
+    },
+    findFresh: function (root, pathNames) {
+        if (!safeIsValid(root)) return null;
+        var curr = root;
+        for (var i = 0; i < pathNames.length; i++) {
+            try {
+                curr = curr.property(pathNames[i]);
+                if (!safeIsValid(curr)) return null;
+            } catch (e) {
+                return null;
+            }
+        }
+        return curr;
+    },
+    setExpression: function (prop, expr) {
+        if (!safeIsValid(prop)) return false;
+        try { prop.expression = expr; return true; } catch (e) { return false; }
+    },
+    setValue: function (prop, val) {
+        if (!safeIsValid(prop)) return;
+        try { prop.setValue(val); } catch (e) {}
+    },
+    setValueAtTime: function (prop, time, val) {
+        if (!safeIsValid(prop)) return;
+        try { prop.setValueAtTime(time, val); } catch (e) {}
+    },
+    getNumKeys: function (prop) {
+        if (!safeIsValid(prop)) return 0;
+        try { return prop.numKeys || 0; } catch (e) { return 0; }
+    },
+    setTemporalEase: function (prop, keyIdx, inEase, outEase) {
+        if (!safeIsValid(prop)) return;
+        var totalK = SafeProp.getNumKeys(prop);
+        if (keyIdx < 1 || keyIdx > totalK) return;
+        try {
+            var val = prop.keyValue(keyIdx);
+            if (val instanceof Array) {
+                if (val.length === 2) {
+                    prop.setTemporalEaseAtKey(keyIdx, [inEase, inEase], [outEase, outEase]);
+                } else if (val.length === 3) {
+                    prop.setTemporalEaseAtKey(keyIdx, [inEase, inEase, inEase], [outEase, outEase, outEase]);
+                } else {
+                    prop.setTemporalEaseAtKey(keyIdx, [inEase], [outEase]);
+                }
+            } else {
+                prop.setTemporalEaseAtKey(keyIdx, [inEase], [outEase]);
+            }
+        } catch (e) {}
+    }
+};
+
+function ensureProject() {
+    if (!app.project) app.newProject();
+    return app.project;
+}
+
+function getActiveComp() {
+    if (app.project && app.project.activeItem && (app.project.activeItem instanceof CompItem)) {
+        return app.project.activeItem;
+    }
+    return null;
+}
+
+function readTextFileSafe(fileObj) {
+    if (!fileObj || !fileObj.exists) return null;
+    try {
+        fileObj.encoding = "UTF-8";
+        if (!fileObj.open("r")) return null;
+        var content = fileObj.read();
+        fileObj.close();
+        return content;
+    } catch (e) {
+        try { fileObj.close(); } catch (e2) {}
+        return null;
+    }
+}
+
+function writeTextFileSafe(fileObj, content) {
+    if (!fileObj) return false;
+    try {
+        if (fileObj.parent && !fileObj.parent.exists) fileObj.parent.create();
+        fileObj.encoding = "UTF-8";
+        if (!fileObj.open("w")) return false;
+        fileObj.write(String(content));
+        fileObj.close();
+        return true;
+    } catch (e) {
+        try { fileObj.close(); } catch (e2) {}
+        return false;
+    }
+}
+
+function isWindowsOs() {
+    try {
+        if (typeof $.os !== "undefined") {
+            return String($.os).indexOf("Windows") >= 0;
+        }
+    } catch (e) {}
+    return true;
+}
+
+function canRunSystemCommands() {
+    try {
+        return (typeof system !== "undefined" && typeof system.callSystem === "function");
+    } catch (e) {
+        return false;
+    }
+}
+
+// =========================================================================
+// Recordly Damped Harmonic Oscillator Spring Physics Solver & RDP
+// =========================================================================
+function getCursorSpringConfig(smoothingFactor, tuning) {
+    var clamped = Math.min(2.0, Math.max(0.0, smoothingFactor));
+    var stiffnessBoost = 1.12;
+    var tStiffness = (tuning && tuning.stiffnessMultiplier) || 1.0;
+    var tDamping = (tuning && tuning.dampingMultiplier) || 1.0;
+    var tMass = (tuning && tuning.massMultiplier) || 1.0;
+
+    if (clamped <= 0) {
+        return { stiffness: 1000.0 * tStiffness, damping: 100.0 * tDamping, mass: 1.0 * tMass, restDelta: 0.0001, restSpeed: 0.001 };
+    }
+    if (clamped <= 0.5) {
+        var legacyNorm = clamped / 0.5;
+        return {
+            stiffness: (760.0 - legacyNorm * 420.0) * stiffnessBoost * tStiffness,
+            damping: (34.0 + legacyNorm * 24.0) * tDamping,
+            mass: (0.85 + legacyNorm * 0.55) * tMass,
+            restDelta: 0.0002,
+            restSpeed: 0.01
+        };
+    }
+    var extNorm = (clamped - 0.5) / 1.5;
+    return {
+        stiffness: (340.0 - extNorm * 180.0) * stiffnessBoost * tStiffness,
+        damping: (58.0 + extNorm * 22.0) * tDamping,
+        mass: (1.35 + extNorm * 0.45) * tMass,
+        restDelta: 0.0002,
+        restSpeed: 0.01
+    };
+}
+
+function resolveSpringPosition(t, target, initialDelta, initialVelocity, dampingRatio, undampedAngularFreq) {
+    if (dampingRatio < 1.0) {
+        var dampedFreq = undampedAngularFreq * Math.sqrt(1.0 - dampingRatio * dampingRatio);
+        var envelope = Math.exp(-dampingRatio * undampedAngularFreq * t);
+        return target - envelope * (
+            ((initialVelocity + dampingRatio * undampedAngularFreq * initialDelta) / dampedFreq) * Math.sin(dampedFreq * t) +
+            initialDelta * Math.cos(dampedFreq * t)
+        );
+    }
+    if (dampingRatio === 1.0) {
+        return target - Math.exp(-undampedAngularFreq * t) * (initialDelta + (initialVelocity + undampedAngularFreq * initialDelta) * t);
+    }
+    var dampedFreqOver = undampedAngularFreq * Math.sqrt(dampingRatio * dampingRatio - 1.0);
+    var envelopeOver = Math.exp(-dampingRatio * undampedAngularFreq * t);
+    var freqT = Math.min(dampedFreqOver * t, 300.0);
+    var sinhVal = (Math.exp(freqT) - Math.exp(-freqT)) / 2.0;
+    var coshVal = (Math.exp(freqT) + Math.exp(-freqT)) / 2.0;
+    return target - (envelopeOver * (
+        (initialVelocity + dampingRatio * undampedAngularFreq * initialDelta) * sinhVal +
+        dampedFreqOver * initialDelta * coshVal
+    )) / dampedFreqOver;
+}
+
+function stepSpringValue(state, target, deltaMs, config) {
+    var safeDeltaMs = Math.min(80.0, Math.max(1.0, deltaMs));
+    if (!state.initialized || isNaN(state.value)) {
+        state.value = target; state.velocity = 0; state.initialized = true;
+        return state.value;
+    }
+    var restDelta = config.restDelta || 0.0005;
+    var restSpeed = config.restSpeed || 0.02;
+    if (Math.abs(target - state.value) <= restDelta && Math.abs(state.velocity) <= restSpeed) {
+        state.value = target; state.velocity = 0;
+        return state.value;
+    }
+    var stiffness = config.stiffness;
+    var damping = config.damping;
+    var mass = config.mass;
+    var undampedAngularFreq = Math.sqrt(stiffness / mass);
+    var dampingRatio = damping / (2.0 * Math.sqrt(stiffness * mass));
+    var initialDelta = target - state.value;
+    var initialVelocity = -state.velocity;
+    var tSec = safeDeltaMs / 1000.0;
+    var current = resolveSpringPosition(tSec, target, initialDelta, initialVelocity, dampingRatio, undampedAngularFreq);
+
+    if (dampingRatio >= 1.0) {
+        if ((state.value <= target && current > target) || (state.value >= target && current < target)) {
+            state.value = target; state.velocity = 0;
+            return state.value;
+        }
+    }
+    var epsilon = 0.0001;
+    var ahead = resolveSpringPosition(tSec + epsilon, target, initialDelta, initialVelocity, dampingRatio, undampedAngularFreq);
+    var analyticalVelocity = (ahead - current) / epsilon;
+    if (Math.abs(analyticalVelocity) <= restSpeed && Math.abs(target - current) <= restDelta) {
+        state.value = target; state.velocity = 0;
+    } else {
+        state.value = current; state.velocity = analyticalVelocity;
+    }
+    return state.value;
+}
+
+function interpolateCursorPosition(samples, timeMs) {
+    if (!samples || samples.length === 0) return { cx: 0.5, cy: 0.5 };
+    if (timeMs <= samples[0].timeMs) return { cx: samples[0].cx, cy: samples[0].cy };
+    if (timeMs >= samples[samples.length - 1].timeMs) {
+        var last = samples[samples.length - 1];
+        return { cx: last.cx, cy: last.cy };
+    }
+    var lo = 0;
+    var hi = samples.length - 1;
+    while (lo < hi - 1) {
+        var mid = (lo + hi) >> 1;
+        if (samples[mid].timeMs <= timeMs) lo = mid;
+        else hi = mid;
+    }
+    var a = samples[lo];
+    var b = samples[hi];
+    var span = b.timeMs - a.timeMs;
+    if (span <= 0) return { cx: a.cx, cy: a.cy };
+    var t = (timeMs - a.timeMs) / span;
+    return { cx: a.cx + (b.cx - a.cx) * t, cy: a.cy + (b.cy - a.cy) * t };
+}
+
+function getPerpendicularDistance(point, lineStart, lineEnd) {
+    var dx = lineEnd.cx - lineStart.cx;
+    var dy = lineEnd.cy - lineStart.cy;
+    var mag = Math.sqrt(dx * dx + dy * dy);
+    if (mag === 0) {
+        var diffX = point.cx - lineStart.cx;
+        var diffY = point.cy - lineStart.cy;
+        return Math.sqrt(diffX * diffX + diffY * diffY);
+    }
+    var u = clampNum(((point.cx - lineStart.cx) * dx + (point.cy - lineStart.cy) * dy) / (mag * mag), 0, 1);
+    var distX = point.cx - (lineStart.cx + u * dx);
+    var distY = point.cy - (lineStart.cy + u * dy);
+    return Math.sqrt(distX * distX + distY * distY);
+}
+
+function rdpSimplify(points, epsilon) {
+    if (points.length <= 2) return points;
+    var dmax = 0;
+    var index = 0;
+    var end = points.length - 1;
+    for (var i = 1; i < end; i++) {
+        if (points[i].isClick) { dmax = Number.MAX_VALUE; index = i; break; }
+        var d = getPerpendicularDistance(points[i], points[0], points[end]);
+        if (d > dmax) { index = i; dmax = d; }
+    }
+    if (dmax > epsilon) {
+        var rec1 = rdpSimplify(points.slice(0, index + 1), epsilon);
+        var rec2 = rdpSimplify(points.slice(index), epsilon);
+        return rec1.slice(0, rec1.length - 1).concat(rec2);
+    }
+    return [points[0], points[end]];
+}

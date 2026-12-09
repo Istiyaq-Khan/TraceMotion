@@ -1,0 +1,432 @@
+/**
+ * TraceMotion Module: 1:1 Recordly Webcam Shapes, Shadows & Dynamic Animations Rig (AE CC 2020+)
+ * Implements exact Recordly webcamOverlay.ts, squircle.ts (n=4.5), shadowProfile.ts, and webcamSync.ts.
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+var WEBCAM_REFERENCE_VIEWPORT_WIDTH = 1920.0;
+var MIN_WEBCAM_OVERLAY_SIZE_PX = 56.0;
+
+var WEBCAM_SHAPE_PRESETS = {
+    circle:  { id: "circle",  label: "Circle",  icon: "circle",               width: 40, height: 40, roundness: 100 },
+    squircle:{ id: "squircle",label: "Squircle",icon: "squircle",             width: 40, height: 40, roundness: 55 },
+    rounded: { id: "rounded", label: "Rounded", icon: "rectangle-horizontal", width: 48, height: 32, roundness: 25 },
+    square:  { id: "square",  label: "Square",  icon: "square",               width: 36, height: 36, roundness: 0 },
+    pill:    { id: "pill",    label: "Pill",    icon: "pill",                 width: 50, height: 28, roundness: 100 }
+};
+
+var WEBCAM_POSITION_GRID = [
+    { id: "top-left",      label: "TL", x: 0.0, y: 0.0 },
+    { id: "top-center",    label: "TC", x: 0.5, y: 0.0 },
+    { id: "top-right",     label: "TR", x: 1.0, y: 0.0 },
+    { id: "center-left",   label: "ML", x: 0.0, y: 0.5 },
+    { id: "center",        label: "C",  x: 0.5, y: 0.5 },
+    { id: "center-right",  label: "MR", x: 1.0, y: 0.5 },
+    { id: "bottom-left",   label: "BL", x: 0.0, y: 1.0 },
+    { id: "bottom-center", label: "BC", x: 0.5, y: 1.0 },
+    { id: "bottom-right",  label: "BR", x: 1.0, y: 1.0 }
+];
+
+function getWebcamPositionCoords(preset, customX, customY) {
+    if (preset === "custom") {
+        return { x: clampNum(customX !== undefined ? customX : 1.0, 0, 1), y: clampNum(customY !== undefined ? customY : 1.0, 0, 1) };
+    }
+    for (var i = 0; i < WEBCAM_POSITION_GRID.length; i++) {
+        if (WEBCAM_POSITION_GRID[i].id === preset) {
+            return { x: WEBCAM_POSITION_GRID[i].x, y: WEBCAM_POSITION_GRID[i].y };
+        }
+    }
+    return { x: 1.0, y: 1.0 };
+}
+
+function scaleWebcamOverlayPixels(value, containerWidth) {
+    var safeVal = (typeof value === "number" && isFinite(value)) ? Math.max(0, value) : 0;
+    var safeW = (typeof containerWidth === "number" && isFinite(containerWidth)) ? Math.max(0, containerWidth) : 0;
+    return safeVal * (safeW / WEBCAM_REFERENCE_VIEWPORT_WIDTH);
+}
+
+function getWebcamCornerRadiusPx(roundnessPercent, width, height) {
+    var safeRoundness = clampNum((typeof roundnessPercent === "number" && isFinite(roundnessPercent)) ? roundnessPercent : 0, 0, 100);
+    var strengthened = Math.sqrt(safeRoundness / 100.0);
+    return (Math.max(0, Math.min(width, height)) / 2.0) * strengthened;
+}
+
+function getWebcamOverlayScale(zoomScale, reactToZoom) {
+    var safeZoom = (typeof zoomScale === "number" && isFinite(zoomScale) && zoomScale > 0) ? zoomScale : 1.0;
+    return reactToZoom ? (1.0 / safeZoom) : 1.0;
+}
+
+function getWebcamOverlaySizePx(containerWidth, containerHeight, sizePercent, marginPx, zoomScale, reactToZoom) {
+    var minDim = Math.min(containerWidth, containerHeight);
+    var clampedPct = clampNum(sizePercent, 10, 100);
+    var safeMargin = Math.max(0, marginPx);
+    var maxSize = Math.max(MIN_WEBCAM_OVERLAY_SIZE_PX, minDim - safeMargin * 2.0);
+    var scaled = minDim * (clampedPct / 100.0) * getWebcamOverlayScale(zoomScale, reactToZoom);
+    return Math.min(maxSize, Math.max(MIN_WEBCAM_OVERLAY_SIZE_PX, scaled));
+}
+
+function getWebcamOverlayPositionPx(containerWidth, containerHeight, overlayW, overlayH, marginPx, preset, customX, customY) {
+    var safeMargin = Math.max(0, marginPx);
+    var availW = Math.max(0, containerWidth - overlayW - safeMargin * 2.0);
+    var availH = Math.max(0, containerHeight - overlayH - safeMargin * 2.0);
+    var coords = getWebcamPositionCoords(preset, customX, customY);
+    return {
+        x: safeMargin + availW * coords.x,
+        y: safeMargin + availH * coords.y
+    };
+}
+
+function getWebcamShadowMetrics(shadowSize, shadowValue) {
+    var strength = clampNum((typeof shadowValue === "number" && isFinite(shadowValue)) ? shadowValue * 2.0 : 0, 0, 1);
+    return {
+        strength: strength,
+        ambient: {
+            offsetY: Math.max(0, shadowSize) * 0.06 * strength,
+            blur: Math.max(0, shadowSize) * 0.22 * strength,
+            alpha: Math.min(1.0, 0.90 * strength)
+        },
+        contact: {
+            offsetY: Math.max(0, shadowSize) * 0.025 * strength,
+            blur: Math.max(0, shadowSize) * 0.07 * strength,
+            alpha: Math.min(1.0, 0.80 * strength)
+        }
+    };
+}
+
+// Reusable AE 2020-safe expression snippet computing Recordly exact overlay width, height, radius, margin
+function buildWebcamDimsExprHeader(wbCtrlName, camCtrlName) {
+    return (
+        "var wb = thisComp.layer('" + wbCtrlName + "');\n" +
+        "var cam = thisComp.layer('" + camCtrlName + "');\n" +
+        "var zRaw = cam.effect('Zoom Scale')('Slider') / 100.0;\n" +
+        "var zSafe = (zRaw > 0.05) ? zRaw : 1.0;\n" +
+        "var reactOn = wb.effect('React to Zoom')('Checkbox') == 1;\n" +
+        "var reactScale = reactOn ? (1.0 / zSafe) : 1.0;\n" +
+        "var minDim = Math.min(thisComp.width, thisComp.height);\n" +
+        "var mScaled = Math.max(0, wb.effect('Margin (px)')('Slider')) * (thisComp.width / 1920.0);\n" +
+        "var maxDim = Math.max(56.0, minDim - mScaled * 2.0);\n" +
+        "var wPct = Math.max(10.0, Math.min(100.0, wb.effect('Width (%)')('Slider')));\n" +
+        "var hPct = Math.max(10.0, Math.min(100.0, wb.effect('Height (%)')('Slider')));\n" +
+        "var ovW = Math.min(maxDim, Math.max(56.0, minDim * (wPct / 100.0) * reactScale));\n" +
+        "var ovH = Math.min(maxDim, Math.max(56.0, minDim * (hPct / 100.0) * reactScale));\n" +
+        "var rndPct = Math.max(0.0, Math.min(100.0, wb.effect('Roundness (%)')('Slider')));\n" +
+        "var radPx = (Math.min(ovW, ovH) / 2.0) * Math.sqrt(rndPct / 100.0);\n"
+    );
+}
+
+// AE 2020 createPath() Superellipse Squircle expression (n = 4.5, 10 segments/corner, zero ES6)
+function buildWebcamSquirclePathExpr(wbCtrlName, camCtrlName) {
+    return buildWebcamDimsExprHeader(wbCtrlName, camCtrlName) +
+        "var hw = ovW / 2.0;\n" +
+        "var hh = ovH / 2.0;\n" +
+        "var r = Math.max(0.0, Math.min(radPx, Math.min(hw, hh)));\n" +
+        "if (r <= 0.5) {\n" +
+        "    createPath([[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]], [], [], true);\n" +
+        "} else {\n" +
+        "    var exp = 2.0 / 4.5;\n" +
+        "    var segs = 10;\n" +
+        "    var pts = [[-hw + r, -hh]];\n" +
+        "    var corners = [\n" +
+        "        [hw - r, -hh + r, -Math.PI / 2.0, 0.0],\n" +
+        "        [hw - r,  hh - r,  0.0,           Math.PI / 2.0],\n" +
+        "        [-hw + r, hh - r,  Math.PI / 2.0, Math.PI],\n" +
+        "        [-hw + r,-hh + r,  Math.PI,       Math.PI * 1.5]\n" +
+        "    ];\n" +
+        "    for (var c = 0; c < 4; c++) {\n" +
+        "        var cx = corners[c][0], cy = corners[c][1], a0 = corners[c][2], a1 = corners[c][3];\n" +
+        "        for (var i = 1; i <= segs; i++) {\n" +
+        "            var ang = a0 + (a1 - a0) * (i / segs);\n" +
+        "            var cs = Math.cos(ang), sn = Math.sin(ang);\n" +
+        "            var sc = (cs < 0) ? -1 : ((cs > 0) ? 1 : 0);\n" +
+        "            var ss = (sn < 0) ? -1 : ((sn > 0) ? 1 : 0);\n" +
+        "            pts.push([cx + sc * r * Math.pow(Math.abs(cs), exp), cy + ss * r * Math.pow(Math.abs(sn), exp)]);\n" +
+        "        }\n" +
+        "    }\n" +
+        "    createPath(pts, [], [], true);\n" +
+        "}";
+}
+
+function buildWebcamRig(comp, proj, mainFootageItem, controller, telemetryAnalysis, compDuration, fps, options) {
+    var wbOpts = options.webcam || {};
+    if (!wbOpts.enabled) return null;
+
+    var wbMode = wbOpts.mode || "separate"; // separate | coupled-canvas
+    var wbFootageItem = null;
+    var canvasRect = wbOpts.canvasRect || null;
+
+    if (wbMode === "coupled-canvas") {
+        wbFootageItem = mainFootageItem;
+    } else if (wbOpts.file && wbOpts.file.exists) {
+        try {
+            wbFootageItem = proj.importFile(new ImportOptions(wbOpts.file));
+        } catch (eImp) {
+            return null;
+        }
+    }
+    if (!safeIsValid(wbFootageItem)) return null;
+
+    var wbCtrlName = "TraceMotion_Webcam_Controller";
+    var camCtrlName = controller.name;
+    var wbCtrl = comp.layers.addNull();
+    wbCtrl.name = wbCtrlName;
+    wbCtrl.guideLayer = true;
+
+    function addSlider(name, val) {
+        var ef = wbCtrl.property("ADBE Effect Parade").addProperty("ADBE Slider Control");
+        ef.name = name;
+        SafeProp.setValue(wbCtrl.effect(name)("Slider"), val);
+    }
+    function addCheck(name, val) {
+        var ef = wbCtrl.property("ADBE Effect Parade").addProperty("ADBE Checkbox Control");
+        ef.name = name;
+        SafeProp.setValue(wbCtrl.effect(name)("Checkbox"), val ? 1 : 0);
+    }
+    function addColor(name, rgb) {
+        var ef = wbCtrl.property("ADBE Effect Parade").addProperty("ADBE Color Control");
+        ef.name = name;
+        SafeProp.setValue(wbCtrl.effect(name)("Color"), [rgb[0], rgb[1], rgb[2], 1.0]);
+    }
+
+    var initCoords = getWebcamPositionCoords(wbOpts.positionPreset || "bottom-right", wbOpts.positionX, wbOpts.positionY);
+    addSlider("Width (%)", wbOpts.width !== undefined ? wbOpts.width : 40);
+    addSlider("Height (%)", wbOpts.height !== undefined ? wbOpts.height : 40);
+    addSlider("Roundness (%)", wbOpts.roundness !== undefined ? wbOpts.roundness : 100);
+    addSlider("Margin (px)", wbOpts.margin !== undefined ? wbOpts.margin : 24);
+    addSlider("Shadow (%)", wbOpts.shadow !== undefined ? wbOpts.shadow : 30);
+    addSlider("Position X (%)", initCoords.x * 100.0);
+    addSlider("Position Y (%)", initCoords.y * 100.0);
+    addSlider("Border Width (px)", wbOpts.borderWidth !== undefined ? wbOpts.borderWidth : 0);
+    addSlider("Sync Offset (ms)", wbOpts.timeOffsetMs || 0);
+    addCheck("React to Zoom", wbOpts.reactToZoom !== false);
+    addCheck("Mirror", wbOpts.mirror !== false);
+    addCheck("Cursor Dodge", wbOpts.enableCursorDodge === true);
+    addCheck("Entrance Pop", wbOpts.enableEntrancePop === true);
+    addCheck("Audio Pulse", wbOpts.enableAudioPulse === true);
+    addColor("Border Color", hexToRgb(wbOpts.borderColor || "#FFFFFF"));
+
+    // 1. Webcam Master Null (anchored at live corner/preset/custom position)
+    var wbMaster = comp.layers.addNull();
+    wbMaster.name = "TraceMotion_Webcam_Master";
+    wbMaster.guideLayer = true;
+    wbMaster.transform.anchorPoint.setValue([0, 0]);
+
+    wbMaster.transform.position.expression =
+        buildWebcamDimsExprHeader(wbCtrlName, camCtrlName) +
+        "var px = Math.max(0.0, Math.min(1.0, wb.effect('Position X (%)')('Slider') / 100.0));\n" +
+        "var py = Math.max(0.0, Math.min(1.0, wb.effect('Position Y (%)')('Slider') / 100.0));\n" +
+        "var availW = Math.max(0.0, thisComp.width - ovW - mScaled * 2.0);\n" +
+        "var availH = Math.max(0.0, thisComp.height - ovH - mScaled * 2.0);\n" +
+        "[mScaled + availW * px + ovW / 2.0, mScaled + availH * py + ovH / 2.0];";
+
+    // Optional Entrance/Exit spring pop + Audio micro-pulse on Master Scale
+    wbMaster.transform.scale.expression =
+        "var wb = thisComp.layer('" + wbCtrlName + "');\n" +
+        "var popOn = wb.effect('Entrance Pop')('Checkbox') == 1;\n" +
+        "var s = 100.0;\n" +
+        "if (popOn) {\n" +
+        "    var dur = 0.28;\n" +
+        "    var tIn = time - inPoint;\n" +
+        "    var tOut = outPoint - time;\n" +
+        "    if (tIn < dur) {\n" +
+        "        var p = Math.max(0, tIn / dur);\n" +
+        "        s = 100.0 * (1.0 - Math.exp(-7.5 * p) * Math.cos(Math.PI * 1.35 * p));\n" +
+        "    } else if (tOut < dur) {\n" +
+        "        var po = Math.max(0, tOut / dur);\n" +
+        "        s = 100.0 * (po * po * (3.0 - 2.0 * po));\n" +
+        "    }\n" +
+        "}\n" +
+        "if (wb.effect('Audio Pulse')('Checkbox') == 1) {\n" +
+        "    try {\n" +
+        "        var aud = thisComp.layer('Audio Amplitude').effect('Both Channels')('Slider');\n" +
+        "        var boost = Math.min(4.5, Math.max(0, (aud - 6.0) * 0.22));\n" +
+        "        s = s * (1.0 + boost / 100.0);\n" +
+        "    } catch (eA) {}\n" +
+        "}\n" +
+        "[s, s];";
+
+    // Optional Cursor Proximity Dodge (smooth opacity dip to 35% when cursor enters webcam bubble)
+    var dodgeOpacityExpr =
+        "var wb = thisComp.layer('" + wbCtrlName + "');\n" +
+        "var op = 100.0;\n" +
+        "if (wb.effect('Cursor Dodge')('Checkbox') == 1) {\n" +
+        "    try {\n" +
+        "        var curL = thisComp.layer('TraceMotion_Cursor_Master');\n" +
+        "        var cPt = curL.toComp([0, 0]);\n" +
+        "        var mPt = thisComp.layer('TraceMotion_Webcam_Master').transform.position;\n" +
+        buildWebcamDimsExprHeader(wbCtrlName, camCtrlName) +
+        "        var dx = Math.abs(cPt[0] - mPt[0]) - ovW * 0.5;\n" +
+        "        var dy = Math.abs(cPt[1] - mPt[1]) - ovH * 0.5;\n" +
+        "        var dist = Math.sqrt(Math.max(0, dx) * Math.max(0, dx) + Math.max(0, dy) * Math.max(0, dy));\n" +
+        "        var pad = 42.0;\n" +
+        "        if (dist < pad) {\n" +
+        "            var k = Math.max(0, Math.min(1, dist / pad));\n" +
+        "            op = 35.0 + 65.0 * (k * k * (3.0 - 2.0 * k));\n" +
+        "        }\n" +
+        "    } catch (eD) {}\n" +
+        "}\n" +
+        "op;";
+
+    // 2. Two-Stage Recordly Webcam Drop Shadow Layer (exact shadowProfile.ts)
+    var wbShadow = comp.layers.addShape();
+    wbShadow.name = "TraceMotion_Webcam_Shadow";
+    wbShadow.parent = wbMaster;
+    wbShadow.transform.anchorPoint.setValue([0, 0]);
+    wbShadow.transform.position.setValue([0, 0]);
+    wbShadow.transform.scale.setValue([100, 100]);
+    SafeProp.setExpression(wbShadow.transform.opacity, dodgeOpacityExpr);
+
+    var shGrp = wbShadow.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");
+    shGrp.name = "Webcam Shadow Squircle";
+    var shPathGrp = SafeProp.findFresh(wbShadow, ["ADBE Root Vectors Group", "Webcam Shadow Squircle", "ADBE Vectors Group"]).addProperty("ADBE Vector Shape - Group");
+    SafeProp.setExpression(shPathGrp.property("ADBE Vector Shape"), buildWebcamSquirclePathExpr(wbCtrlName, camCtrlName));
+    var shFill = SafeProp.findFresh(wbShadow, ["ADBE Root Vectors Group", "Webcam Shadow Squircle", "ADBE Vectors Group"]).addProperty("ADBE Vector Graphic - Fill");
+    shFill.property("ADBE Vector Fill Color").setValue([0.0, 0.0, 0.0, 1.0]);
+
+    var shDimHdr = buildWebcamDimsExprHeader(wbCtrlName, camCtrlName) +
+        "var shVal = Math.max(0.0, Math.min(1.0, wb.effect('Shadow (%)')('Slider') / 100.0));\n" +
+        "var str = Math.min(1.0, Math.max(0.0, shVal * 2.0));\n" +
+        "var sSz = Math.min(ovW, ovH);\n";
+
+    var wbSh1 = wbShadow.property("ADBE Effect Parade").addProperty("ADBE Drop Shadow");
+    wbSh1.name = "Webcam Shadow (Ambient)";
+    wbSh1.property("Direction").setValue(180);
+    SafeProp.setExpression(wbSh1.property("Distance"), shDimHdr + "sSz * 0.06 * str;");
+    SafeProp.setExpression(wbSh1.property("Softness"), shDimHdr + "sSz * 0.22 * str;");
+    SafeProp.setExpression(wbSh1.property("Opacity"), shDimHdr + "Math.min(1.0, 0.90 * str) * 255.0;");
+    try { wbSh1.property("Shadow Only").setValue(1); } catch (eSO1) {}
+
+    var wbSh2 = wbShadow.property("ADBE Effect Parade").addProperty("ADBE Drop Shadow");
+    wbSh2.name = "Webcam Shadow (Contact)";
+    wbSh2.property("Direction").setValue(180);
+    SafeProp.setExpression(wbSh2.property("Distance"), shDimHdr + "sSz * 0.025 * str;");
+    SafeProp.setExpression(wbSh2.property("Softness"), shDimHdr + "sSz * 0.07 * str;");
+    SafeProp.setExpression(wbSh2.property("Opacity"), shDimHdr + "Math.min(1.0, 0.80 * str) * 255.0;");
+    try { wbSh2.property("Shadow Only").setValue(1); } catch (eSO2) {}
+
+    // 3. Webcam Footage Layer (Zero-Drift Synced to Screen & 2.0x Time Remap)
+    var wbLayer = comp.layers.add(wbFootageItem);
+    wbLayer.name = "TraceMotion_Webcam_Footage";
+    wbLayer.parent = wbMaster;
+    try { wbLayer.audioEnabled = false; } catch (eAud) {}
+    SafeProp.setExpression(wbLayer.transform.opacity, dodgeOpacityExpr);
+
+    var srcW = Math.max(1, wbFootageItem.width || 1280);
+    var srcH = Math.max(1, wbFootageItem.height || 720);
+    var cropX = 0, cropY = 0, cropW = srcW, cropH = srcH;
+
+    if (wbMode === "coupled-canvas" && canvasRect && canvasRect.width > 0 && canvasRect.height > 0) {
+        cropX = clampNum(canvasRect.x || 0, 0, srcW - 1);
+        cropY = clampNum(canvasRect.y || 0, 0, srcH - 1);
+        cropW = clampNum(canvasRect.width, 1, srcW - cropX);
+        cropH = clampNum(canvasRect.height, 1, srcH - cropY);
+    } else if (wbOpts.cropRegion) {
+        var cr = wbOpts.cropRegion;
+        cropX = clampNum((cr.x || 0) * srcW, 0, srcW - 1);
+        cropY = clampNum((cr.y || 0) * srcH, 0, srcH - 1);
+        cropW = clampNum((cr.width !== undefined ? cr.width : 1) * srcW, 1, srcW - cropX);
+        cropH = clampNum((cr.height !== undefined ? cr.height : 1) * srcH, 1, srcH - cropY);
+    }
+
+    wbLayer.transform.anchorPoint.setValue([cropX + cropW / 2.0, cropY + cropH / 2.0]);
+    wbLayer.transform.position.setValue([0, 0]);
+    wbLayer.transform.scale.expression =
+        buildWebcamDimsExprHeader(wbCtrlName, camCtrlName) +
+        "var cover = Math.max(ovW / " + cropW.toFixed(2) + ", ovH / " + cropH.toFixed(2) + ") * 100.0;\n" +
+        "var mir = (wb.effect('Mirror')('Checkbox') == 1) ? -1.0 : 1.0;\n" +
+        "[cover * mir, cover];";
+
+    // Frame-locked Time Remap & timeOffsetMs sync
+    var offsetSec = (parseFloat(wbOpts.timeOffsetMs) || 0) / 1000.0;
+    var wbDur = (wbFootageItem.duration && wbFootageItem.duration > 0.1) ? wbFootageItem.duration : compDuration;
+    var frameDurSec = 1.0 / (fps || 60);
+
+    if (telemetryAnalysis && telemetryAnalysis.speedupIntervals && telemetryAnalysis.speedupIntervals.length > 0 && telemetryAnalysis.totalSavedSec > 0.05) {
+        try {
+            wbLayer.startTime = 0;
+            wbLayer.timeRemapEnabled = true;
+            var wbTr = wbLayer.property("ADBE Time Remapping");
+            while (wbTr.numKeys > 1) wbTr.removeKey(wbTr.numKeys);
+
+            function clampWbSrc(rawSec) {
+                return clampNum(rawSec - offsetSec, 0, Math.max(0, wbDur - frameDurSec * 0.5));
+            }
+            wbTr.setValueAtTime(0, clampWbSrc(0));
+            var lastMapped = 0;
+            for (var ty = 0; ty < telemetryAnalysis.speedupIntervals.length; ty++) {
+                var seg = telemetryAnalysis.speedupIntervals[ty];
+                var rS = Math.max(0, seg.startMs / 1000.0);
+                var rE = Math.max(rS, seg.endMs / 1000.0);
+                var mS = telemetryAnalysis.timeMapFn(rS).compSec;
+                var mE = telemetryAnalysis.timeMapFn(rE).compSec;
+                if (mS > 0.001) wbTr.setValueAtTime(mS, clampWbSrc(rS));
+                if (mE > mS + 0.001) { wbTr.setValueAtTime(mE, clampWbSrc(rE)); lastMapped = mE; }
+            }
+            if (lastMapped < compDuration - 0.002) {
+                wbTr.setValueAtTime(compDuration, clampWbSrc(wbDur));
+            }
+            for (var tk = 1; tk <= wbTr.numKeys; tk++) {
+                try { wbTr.setInterpolationTypeAtKey(tk, KeyframeInterpolationType.LINEAR); } catch (eLin) {}
+            }
+            wbLayer.outPoint = compDuration;
+        } catch (eTr) {
+            wbLayer.startTime = offsetSec;
+            wbLayer.outPoint = compDuration;
+        }
+    } else {
+        wbLayer.startTime = offsetSec;
+        wbLayer.outPoint = compDuration;
+    }
+
+    // 4. Live Superellipse Squircle Track Matte (+ Optional Border Ring)
+    var wbMatte = comp.layers.addShape();
+    wbMatte.name = "TraceMotion_Webcam_Matte";
+    wbMatte.parent = wbMaster;
+    wbMatte.transform.anchorPoint.setValue([0, 0]);
+    wbMatte.transform.position.setValue([0, 0]);
+    wbMatte.transform.scale.setValue([100, 100]);
+
+    var mGrp = wbMatte.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");
+    mGrp.name = "Webcam Squircle Matte";
+    var mPath = SafeProp.findFresh(wbMatte, ["ADBE Root Vectors Group", "Webcam Squircle Matte", "ADBE Vectors Group"]).addProperty("ADBE Vector Shape - Group");
+    SafeProp.setExpression(mPath.property("ADBE Vector Shape"), buildWebcamSquirclePathExpr(wbCtrlName, camCtrlName));
+    var mFill = SafeProp.findFresh(wbMatte, ["ADBE Root Vectors Group", "Webcam Squircle Matte", "ADBE Vectors Group"]).addProperty("ADBE Vector Graphic - Fill");
+    mFill.property("ADBE Vector Fill Color").setValue([1.0, 1.0, 1.0, 1.0]);
+
+    wbMatte.moveBefore(wbLayer);
+    try {
+        if (typeof wbLayer.setTrackMatte === "function" && typeof TrackMatteType !== "undefined") {
+            wbLayer.setTrackMatte(wbMatte, TrackMatteType.ALPHA);
+        } else {
+            wbLayer.trackMatteType = TrackMatteType.ALPHA;
+        }
+    } catch (eTm) {
+        try { wbLayer.trackMatteType = TrackMatteType.ALPHA; } catch (eTm2) {}
+    }
+
+    // 5. Optional Border Stroke Overlay Layer (zero width = invisible, matching Recordly default)
+    var wbBorder = comp.layers.addShape();
+    wbBorder.name = "TraceMotion_Webcam_Border";
+    wbBorder.parent = wbMaster;
+    wbBorder.transform.anchorPoint.setValue([0, 0]);
+    wbBorder.transform.position.setValue([0, 0]);
+    wbBorder.transform.scale.setValue([100, 100]);
+    SafeProp.setExpression(wbBorder.transform.opacity, dodgeOpacityExpr);
+
+    var bGrp = wbBorder.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");
+    bGrp.name = "Webcam Border Ring";
+    var bPath = SafeProp.findFresh(wbBorder, ["ADBE Root Vectors Group", "Webcam Border Ring", "ADBE Vectors Group"]).addProperty("ADBE Vector Shape - Group");
+    SafeProp.setExpression(bPath.property("ADBE Vector Shape"), buildWebcamSquirclePathExpr(wbCtrlName, camCtrlName));
+    var bStroke = SafeProp.findFresh(wbBorder, ["ADBE Root Vectors Group", "Webcam Border Ring", "ADBE Vectors Group"]).addProperty("ADBE Vector Graphic - Stroke");
+    SafeProp.setExpression(bStroke.property("ADBE Vector Stroke Width"), "Math.max(0, thisComp.layer('" + wbCtrlName + "').effect('Border Width (px)')('Slider'));");
+    SafeProp.setExpression(bStroke.property("ADBE Vector Stroke Color"), "thisComp.layer('" + wbCtrlName + "').effect('Border Color')('Color');");
+    wbBorder.moveBefore(wbMatte);
+
+    return {
+        controller: wbCtrl,
+        master: wbMaster,
+        footageLayer: wbLayer,
+        matteLayer: wbMatte,
+        shadowLayer: wbShadow,
+        borderLayer: wbBorder
+    };
+}

@@ -1,0 +1,280 @@
+/**
+ * TraceMotion Module: Webcam Tab (Dual-Mode Capture Sync, Recordly Shapes, 3x3 Grid & Physics)
+ * Strict ECMAScript 3 (Adobe After Effects CC 2020 - 2026+)
+ */
+
+function buildWebcamTab(ui) {
+    var st = ui.state;
+    var h = ui.helpers;
+    var tabWebcam = ui.scrollViewport.add("group", [0, 0, 314, 440]);
+    tabWebcam.orientation = "column";
+    tabWebcam.alignChildren = ["fill", "top"];
+    tabWebcam.spacing = 6;
+    tabWebcam.margins = [0, 2, 0, 8];
+    tabWebcam.visible = false;
+
+    // 1. Webcam Source & Recording Mode Card
+    var wbSrcCard = tabWebcam.add("panel", undefined, undefined, { borderStyle: "gray" });
+    wbSrcCard.orientation = "column";
+    wbSrcCard.alignChildren = ["fill", "top"];
+    wbSrcCard.spacing = 5;
+    wbSrcCard.margins = 8;
+
+    var wbTopRow = wbSrcCard.add("group");
+    wbTopRow.orientation = "row";
+    wbTopRow.alignChildren = ["left", "center"];
+
+    var chkWbEnable = wbTopRow.add("checkbox", undefined, "Enable Webcam Overlay");
+    chkWbEnable.value = st.wbEnabled;
+    chkWbEnable.helpTip = "Overlay synced webcam footage with 1:1 Recordly Squircle mask, shadow, and React to Zoom";
+    chkWbEnable.onClick = function () {
+        st.wbEnabled = chkWbEnable.value;
+        savePref("wbEnabled", st.wbEnabled);
+        h.redrawPreview();
+    };
+
+    var wbModeBadge = wbTopRow.add("statictext", undefined, "Mode: Separate");
+    wbModeBadge.alignment = ["right", "center"];
+    try { wbModeBadge.graphics.font = ui.fonts.reg9; } catch (e) {}
+    try { wbModeBadge.graphics.foregroundColor = wbModeBadge.graphics.newPen(wbModeBadge.graphics.PenType.SOLID_COLOR, [0.42, 0.72, 1.0, 1.0], 1); } catch (e) {}
+
+    var wbFileRow = wbSrcCard.add("group");
+    wbFileRow.orientation = "row";
+    wbFileRow.alignChildren = ["fill", "center"];
+    wbFileRow.spacing = 6;
+
+    var wbPathInput = wbFileRow.add("edittext", undefined, "");
+    wbPathInput.alignment = ["fill", "center"];
+    wbPathInput.preferredSize.height = 24;
+    wbPathInput.minimumSize = [55, 24];
+    wbPathInput.helpTip = "Separate -webcam.mp4 file or auto-detected OBS dual-canvas source";
+
+    var btnBrowseWb = createLucideButton(wbFileRow, [0, 0, 74, 24], "Browse", "video", {
+        font: ui.fonts.tabReg,
+        helpTip: "Select separate synced webcam video file (.mp4, .webm, .mov, .mkv)"
+    });
+
+    btnBrowseWb.onClick = function () {
+        var f = File.openDialog("Select Synced Webcam Recording", "Video Files:*.mp4;*.webm;*.mov;*.mkv;*.*");
+        if (f) {
+            st.wbFile = f;
+            st.wbMode = "separate";
+            st.wbEnabled = true;
+            chkWbEnable.value = true;
+            wbPathInput.text = f.fsName;
+            wbModeBadge.text = "Mode: Separate";
+            savePref("wbEnabled", true);
+            h.redrawPreview();
+        }
+    };
+
+    // 2. Quick Shape Presets (Lucide icons: Circle, Squircle, Rounded, Square, Pill)
+    var shapeTitle = tabWebcam.add("statictext", undefined, "Webcam Shape (Recordly Superellipse n=4.5)");
+    try { shapeTitle.graphics.font = ui.fonts.bold10; } catch (e) {}
+
+    var shapeRow1 = tabWebcam.add("group");
+    shapeRow1.orientation = "row"; shapeRow1.spacing = 4;
+    var btnShCircle = createLucideButton(shapeRow1, [0, 0, 88, 26], "Circle", "circle", { font: ui.fonts.tabReg, helpTip: "100% Roundness, 40x40 (Recordly Default)" });
+    var btnShSquircle = createLucideButton(shapeRow1, [0, 0, 88, 26], "Squircle", "squircle", { font: ui.fonts.tabReg, helpTip: "55% Superellipse Squircle, 40x40" });
+    var btnShRounded = createLucideButton(shapeRow1, [0, 0, 88, 26], "Rounded", "rectangle-horizontal", { font: ui.fonts.tabReg, helpTip: "25% Rounded Rectangle, 48x32" });
+
+    var shapeRow2 = tabWebcam.add("group");
+    shapeRow2.orientation = "row"; shapeRow2.spacing = 4;
+    var btnShSquare = createLucideButton(shapeRow2, [0, 0, 120, 26], "Square", "square", { font: ui.fonts.tabReg, helpTip: "0% Sharp Square, 36x36" });
+    var btnShPill = createLucideButton(shapeRow2, [0, 0, 120, 26], "Pill", "pill", { font: ui.fonts.tabReg, helpTip: "100% Capsule Pill, 50x28" });
+    var shapeBtns = [btnShCircle, btnShSquircle, btnShRounded, btnShSquare, btnShPill];
+    var shapeIds = ["circle", "squircle", "rounded", "square", "pill"];
+
+    function updateShapeActiveVisual(activeId) {
+        for (var i = 0; i < shapeBtns.length; i++) {
+            shapeBtns[i]._active = (shapeIds[i] === activeId);
+            try { shapeBtns[i].notify("onDraw"); } catch (eD) {}
+        }
+    }
+
+    // 3. Size, Roundness, Margin & Shadow Sliders
+    function makeSliderRow(labelText, initVal, minV, maxV, suffix, onSlide) {
+        var r = tabWebcam.add("group");
+        r.orientation = "row"; r.alignChildren = ["fill", "center"]; r.spacing = 6;
+        var l = r.add("statictext", undefined, labelText); l.preferredSize.width = 76;
+        var s = r.add("slider", undefined, initVal, minV, maxV); s.minimumSize = [40, 18];
+        var v = r.add("statictext", undefined, Math.round(initVal) + suffix); v.preferredSize.width = 40;
+        s.onChanging = function () {
+            var val = Math.round(s.value);
+            v.text = val + suffix;
+            onSlide(val);
+            h.redrawPreview();
+        };
+        return { row: r, lbl: l, sld: s, val: v, suffix: suffix };
+    }
+
+    var wbWidthRow = makeSliderRow("Width:", st.wbWidth, 10, 100, "%", function (v) { st.wbWidth = v; savePref("wbWidth", v); });
+    var wbHeightRow = makeSliderRow("Height:", st.wbHeight, 10, 100, "%", function (v) { st.wbHeight = v; savePref("wbHeight", v); });
+    var wbRoundRow = makeSliderRow("Roundness:", st.wbRoundness, 0, 100, "%", function (v) { st.wbRoundness = v; savePref("wbRoundness", v); });
+    var wbMarginRow = makeSliderRow("Margin:", st.wbMargin, 0, 96, "px", function (v) { st.wbMargin = v; savePref("wbMargin", v); });
+    var wbShadowRow = makeSliderRow("Shadow:", st.wbShadow, 0, 100, "%", function (v) { st.wbShadow = v; savePref("wbShadow", v); });
+    var wbBorderRow = makeSliderRow("Border:", st.wbBorderWidth, 0, 12, "px", function (v) { st.wbBorderWidth = v; savePref("wbBorderWidth", v); });
+
+    function applyShapePreset(presetId) {
+        var p = WEBCAM_SHAPE_PRESETS[presetId];
+        if (!p) return;
+        st.wbShapePreset = presetId;
+        st.wbWidth = p.width; wbWidthRow.sld.value = p.width; wbWidthRow.val.text = p.width + "%";
+        st.wbHeight = p.height; wbHeightRow.sld.value = p.height; wbHeightRow.val.text = p.height + "%";
+        st.wbRoundness = p.roundness; wbRoundRow.sld.value = p.roundness; wbRoundRow.val.text = p.roundness + "%";
+        savePref("wbShapePreset", presetId);
+        savePref("wbWidth", p.width); savePref("wbHeight", p.height); savePref("wbRoundness", p.roundness);
+        updateShapeActiveVisual(presetId);
+        h.redrawPreview();
+    }
+    btnShCircle.onClick = function () { applyShapePreset("circle"); };
+    btnShSquircle.onClick = function () { applyShapePreset("squircle"); };
+    btnShRounded.onClick = function () { applyShapePreset("rounded"); };
+    btnShSquare.onClick = function () { applyShapePreset("square"); };
+    btnShPill.onClick = function () { applyShapePreset("pill"); };
+    updateShapeActiveVisual(st.wbShapePreset || "circle");
+
+    // 4. 3x3 Position Anchor Grid + Custom Position Toggle
+    var posTitle = tabWebcam.add("statictext", undefined, "Position Anchor (9-Point + Custom)");
+    try { posTitle.graphics.font = ui.fonts.bold10; } catch (e) {}
+
+    var posRows = [];
+    var posBtns = [];
+    for (var pr = 0; pr < 3; pr++) {
+        var rowG = tabWebcam.add("group");
+        rowG.orientation = "row"; rowG.spacing = 4;
+        posRows.push(rowG);
+        for (var pc = 0; pc < 3; pc++) {
+            var item = WEBCAM_POSITION_GRID[pr * 3 + pc];
+            var pBtn = createLucideButton(rowG, [0, 0, 80, 24], item.label, "", {
+                font: ui.fonts.tabReg,
+                active: (st.wbPositionPreset === item.id),
+                helpTip: "Anchor webcam to " + item.id
+            });
+            pBtn._presetId = item.id;
+            pBtn.onClick = function () {
+                st.wbPositionPreset = this._presetId;
+                var c = getWebcamPositionCoords(this._presetId, st.wbPositionX, st.wbPositionY);
+                st.wbPositionX = c.x; st.wbPositionY = c.y;
+                savePref("wbPositionPreset", st.wbPositionPreset);
+                for (var bi = 0; bi < posBtns.length; bi++) {
+                    posBtns[bi]._active = (posBtns[bi]._presetId === st.wbPositionPreset);
+                    try { posBtns[bi].notify("onDraw"); } catch (eP) {}
+                }
+                h.redrawPreview();
+            };
+            posBtns.push(pBtn);
+        }
+    }
+
+    // 5. Dynamic Webcam Physics & Animations Card (1:1 Recordly + Pro Toggles)
+    var wbAnimCard = tabWebcam.add("panel", undefined, undefined, { borderStyle: "gray" });
+    wbAnimCard.orientation = "column";
+    wbAnimCard.alignChildren = ["fill", "top"];
+    wbAnimCard.spacing = 4;
+    wbAnimCard.margins = 8;
+
+    var wbAnimTitle = wbAnimCard.add("statictext", undefined, "Webcam Animations & Behavior");
+    try { wbAnimTitle.graphics.font = ui.fonts.bold10; } catch (e) {}
+
+    var chkReactZoom = wbAnimCard.add("checkbox", undefined, "React to Zoom (Auto-shrink 1/z on Zoom-In)");
+    chkReactZoom.value = st.wbReactToZoom;
+    chkReactZoom.onClick = function () { st.wbReactToZoom = chkReactZoom.value; savePref("wbReactToZoom", st.wbReactToZoom); h.redrawPreview(); };
+
+    var chkWbMirror = wbAnimCard.add("checkbox", undefined, "Mirror Webcam Horizontally (Default)");
+    chkWbMirror.value = st.wbMirror;
+    chkWbMirror.onClick = function () { st.wbMirror = chkWbMirror.value; savePref("wbMirror", st.wbMirror); };
+
+    var chkWbPop = wbAnimCard.add("checkbox", undefined, "Spring Pop Entrance / Exit");
+    chkWbPop.value = st.wbEntrancePop;
+    chkWbPop.onClick = function () { st.wbEntrancePop = chkWbPop.value; savePref("wbEntrancePop", st.wbEntrancePop); };
+
+    var chkWbDodge = wbAnimCard.add("checkbox", undefined, "Cursor Proximity Dodge (Dim when covered)");
+    chkWbDodge.value = st.wbCursorDodge;
+    chkWbDodge.onClick = function () { st.wbCursorDodge = chkWbDodge.value; savePref("wbCursorDodge", st.wbCursorDodge); };
+
+    var chkWbPulse = wbAnimCard.add("checkbox", undefined, "Active-Speaker Subtle Audio Pulse");
+    chkWbPulse.value = st.wbAudioPulse;
+    chkWbPulse.onClick = function () { st.wbAudioPulse = chkWbPulse.value; savePref("wbAudioPulse", st.wbAudioPulse); };
+
+    ui.refs.tabWebcam = tabWebcam;
+    ui.refs.chkWbEnable = chkWbEnable;
+    ui.refs.wbWidthSlider = wbWidthRow.sld;
+    ui.refs.wbRoundSlider = wbRoundRow.sld;
+
+    function layoutSliderRow(obj, safeW) {
+        var lw = (safeW < 210) ? 64 : 76;
+        h.setCtrlBoxWidth(obj.row, safeW, 20);
+        h.setCtrlBoxWidth(obj.lbl, lw, 18);
+        h.setCtrlBoxWidth(obj.val, 40, 18);
+        h.setCtrlBoxWidth(obj.sld, Math.max(40, safeW - lw - 40 - 12), 18);
+    }
+
+    return {
+        group: tabWebcam,
+        onSidecars: function (sidecars) {
+            if (sidecars && sidecars.webcamMode !== "none") {
+                st.wbMode = sidecars.webcamMode;
+                st.wbFile = sidecars.webcamFile;
+                st.wbTimeOffsetMs = sidecars.webcamTimeOffsetMs || 0;
+                st.wbCanvasRect = sidecars.webcamCanvasRect || null;
+                st.wbEnabled = true;
+                chkWbEnable.value = true;
+                wbPathInput.text = sidecars.webcamFile ? sidecars.webcamFile.fsName : "(Coupled Dual-Canvas)";
+                wbModeBadge.text = (sidecars.webcamMode === "coupled-canvas") ? "Mode: Coupled Canvas" : ("Mode: Separate (" + st.wbTimeOffsetMs + "ms)");
+                h.redrawPreview();
+            }
+        },
+        layout: function (safeW) {
+            var cardInnerW = Math.max(100, safeW - 18);
+            h.setCtrlBoxWidth(wbSrcCard, safeW, undefined);
+            h.setCtrlBoxWidth(wbTopRow, cardInnerW, 20);
+            h.setCtrlBoxWidth(chkWbEnable, Math.max(80, cardInnerW - 96), 18);
+            h.setCtrlBoxWidth(wbModeBadge, 90, 16);
+            h.setCtrlBoxWidth(wbFileRow, cardInnerW, 24);
+            var bw = (cardInnerW < 185) ? 62 : 74;
+            h.setCtrlBoxWidth(btnBrowseWb, bw, 24);
+            h.setCtrlBoxWidth(wbPathInput, Math.max(40, cardInnerW - bw - 6), 24);
+
+            h.setCtrlBoxWidth(shapeTitle, safeW, 16);
+            h.setRowEqualButtons(shapeRow1, [btnShCircle, btnShSquircle, btnShRounded], safeW, 4, 26);
+            h.setRowEqualButtons(shapeRow2, [btnShSquare, btnShPill], safeW, 4, 26);
+
+            layoutSliderRow(wbWidthRow, safeW);
+            layoutSliderRow(wbHeightRow, safeW);
+            layoutSliderRow(wbRoundRow, safeW);
+            layoutSliderRow(wbMarginRow, safeW);
+            layoutSliderRow(wbShadowRow, safeW);
+            layoutSliderRow(wbBorderRow, safeW);
+
+            h.setCtrlBoxWidth(posTitle, safeW, 16);
+            for (var r = 0; r < 3; r++) {
+                h.setRowEqualButtons(posRows[r], [posBtns[r * 3], posBtns[r * 3 + 1], posBtns[r * 3 + 2]], safeW, 4, 24);
+            }
+
+            h.setCtrlBoxWidth(wbAnimCard, safeW, undefined);
+            h.setCtrlBoxWidth(wbAnimTitle, cardInnerW, 16);
+            h.setCtrlBoxWidth(chkReactZoom, cardInnerW, 18);
+            h.setCtrlBoxWidth(chkWbMirror, cardInnerW, 18);
+            h.setCtrlBoxWidth(chkWbPop, cardInnerW, 18);
+            h.setCtrlBoxWidth(chkWbDodge, cardInnerW, 18);
+            h.setCtrlBoxWidth(chkWbPulse, cardInnerW, 18);
+        },
+        reset: function () {
+            applyShapePreset("circle");
+            st.wbMargin = 24; wbMarginRow.sld.value = 24; wbMarginRow.val.text = "24px"; savePref("wbMargin", 24);
+            st.wbShadow = 30; wbShadowRow.sld.value = 30; wbShadowRow.val.text = "30%"; savePref("wbShadow", 30);
+            st.wbBorderWidth = 0; wbBorderRow.sld.value = 0; wbBorderRow.val.text = "0px"; savePref("wbBorderWidth", 0);
+            st.wbPositionPreset = "bottom-right"; st.wbPositionX = 1.0; st.wbPositionY = 1.0; savePref("wbPositionPreset", "bottom-right");
+            for (var bi = 0; bi < posBtns.length; bi++) {
+                posBtns[bi]._active = (posBtns[bi]._presetId === "bottom-right");
+                try { posBtns[bi].notify("onDraw"); } catch (eP) {}
+            }
+            st.wbReactToZoom = true; chkReactZoom.value = true; savePref("wbReactToZoom", true);
+            st.wbMirror = true; chkWbMirror.value = true; savePref("wbMirror", true);
+            st.wbEntrancePop = false; chkWbPop.value = false; savePref("wbEntrancePop", false);
+            st.wbCursorDodge = false; chkWbDodge.value = false; savePref("wbCursorDodge", false);
+            st.wbAudioPulse = false; chkWbPulse.value = false; savePref("wbAudioPulse", false);
+        }
+    };
+}
