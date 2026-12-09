@@ -45,7 +45,7 @@ function buildWebcamTab(ui) {
 
     var wbPathInput = wbFileRow.add("edittext", undefined, "");
     wbPathInput.alignment = ["fill", "center"];
-    wbPathInput.preferredSize.height = 24;
+    wbPathInput.preferredSize = [120, 24];
     wbPathInput.minimumSize = [55, 24];
     wbPathInput.helpTip = "Separate -webcam.mp4 file or auto-detected OBS dual-canvas source";
 
@@ -96,9 +96,9 @@ function buildWebcamTab(ui) {
     function makeSliderRow(labelText, initVal, minV, maxV, suffix, onSlide) {
         var r = tabWebcam.add("group");
         r.orientation = "row"; r.alignChildren = ["fill", "center"]; r.spacing = 6;
-        var l = r.add("statictext", undefined, labelText); l.preferredSize.width = 76;
+        var l = r.add("statictext", undefined, labelText); l.preferredSize = [76, 18];
         var s = r.add("slider", undefined, initVal, minV, maxV); s.minimumSize = [40, 18];
-        var v = r.add("statictext", undefined, Math.round(initVal) + suffix); v.preferredSize.width = 40;
+        var v = r.add("statictext", undefined, Math.round(initVal) + suffix); v.preferredSize = [40, 18];
         s.onChanging = function () {
             var val = Math.round(s.value);
             v.text = val + suffix;
@@ -198,6 +198,8 @@ function buildWebcamTab(ui) {
     chkWbPulse.onClick = function () { st.wbAudioPulse = chkWbPulse.value; savePref("wbAudioPulse", st.wbAudioPulse); };
 
     ui.refs.tabWebcam = tabWebcam;
+    ui.refs.wbSrcCard = wbSrcCard;
+    ui.refs.wbAnimCard = wbAnimCard;
     ui.refs.chkWbEnable = chkWbEnable;
     ui.refs.wbWidthSlider = wbWidthRow.sld;
     ui.refs.wbRoundSlider = wbRoundRow.sld;

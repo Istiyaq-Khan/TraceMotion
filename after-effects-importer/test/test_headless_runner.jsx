@@ -27,18 +27,18 @@
             scriptFile = new File(Folder.current.fsName + "/after-effects-importer/TraceMotionImporter.jsx");
         }
         if (!scriptFile.exists) {
-            log("❌ FAIL: Importer script not found near " + baseDir);
+            log("[FAIL] Importer script not found near " + baseDir);
             return;
         }
 
         log("Loading TraceMotionImporter.jsx...");
         $.evalFile(scriptFile);
-        log("✅ PASS: TraceMotionImporter.jsx loaded with zero syntax errors");
+        log("[PASS] TraceMotionImporter.jsx loaded with zero syntax errors");
 
         if (typeof TraceMotion !== "undefined" && typeof TraceMotion.buildRig === "function") {
-            log("✅ PASS: TraceMotion global API verified");
+            log("[PASS] TraceMotion global API verified");
         } else {
-            log("❌ FAIL: TraceMotion global API missing");
+            log("[FAIL] TraceMotion global API missing");
             return;
         }
 
@@ -59,7 +59,7 @@
             g.fillPath(b);
         };
         win.layout.layout(true);
-        log("✅ PASS: ScriptUI Canvas Panels created and laid out cleanly without customControl errors");
+        log("[PASS] ScriptUI Canvas Panels created and laid out cleanly without customControl errors");
 
         // Test media construction
         var vFile = new File("C:/Users/istiy/Videos/2026-11-29 23-08-04.mp4");
@@ -92,20 +92,20 @@
             });
 
             if (testComp && testComp instanceof CompItem) {
-                log("✅ PASS: Composition generated: " + testComp.name);
+                log("[PASS] Composition generated: " + testComp.name);
                 log("         Dimensions: " + testComp.width + "x" + testComp.height + " @ " + testComp.frameRate + " FPS");
                 log("         Duration: " + testComp.duration.toFixed(2) + " seconds");
                 log("         Layer count: " + testComp.numLayers);
                 for (var i = 1; i <= testComp.numLayers; i++) {
                     var lay = testComp.layer(i);
-                    log("         • Layer " + i + ": " + lay.name);
+                    log("         - Layer " + i + ": " + lay.name);
                 }
-                log("✅ PASS: All 6 rig layers built with ZERO 'Object is invalid' errors!");
+                log("[PASS] All 6 rig layers built with ZERO 'Object is invalid' errors!");
             } else {
-                log("❌ FAIL: Rig build did not return a valid CompItem");
+                log("[FAIL] Rig build did not return a valid CompItem");
             }
         } else {
-            log("⚠️ INFO: Test media files not found at C:/Users/istiy/Videos/; skipping full comp build");
+            log("[INFO] Test media files not found; skipping full comp build");
         }
 
         log("=========================================");
@@ -113,7 +113,7 @@
         log("=========================================");
 
     } catch (err) {
-        log("❌ FATAL ERROR: " + err.toString() + " at line " + err.line);
+        log("[FAIL] FATAL ERROR: " + err.toString() + " at line " + err.line);
         if ($.stack) log("Stack: " + $.stack);
     }
 })();

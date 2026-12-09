@@ -54,6 +54,14 @@ function assertStrictEs3AndCleanPaths(loadedFiles) {
             throw new Error(`Hardcoded developer workspace path found in ${rel}`);
         }
 
+        // Strict 7-bit ASCII source bytes (Windows AE 2020 decodes non-BOM .jsx/.jsxinc as CP1252)
+        const nonAsciiMatch = src.match(/[^\x00-\x7F]/);
+        if (nonAsciiMatch) {
+            const idx = src.indexOf(nonAsciiMatch[0]);
+            const lineNum = src.slice(0, idx).split(/\r?\n/).length;
+            throw new Error(`Non-ASCII byte (U+${nonAsciiMatch[0].charCodeAt(0).toString(16).toUpperCase()}) in ${rel}:${lineNum} - use pure ASCII or \\uXXXX escapes`);
+        }
+
         // Remove comments & string literals for ES6+ keyword scanning
         const stripped = src
             .replace(/\/\*[\s\S]*?\*\//g, ' ')

@@ -1,5 +1,5 @@
 /**
- * TraceMotion Studio — Modular Motion Rig, Webcam & AI Auto-Captions Engine
+ * TraceMotion Studio - Modular Motion Rig, Webcam & AI Auto-Captions Engine
  * Target: Adobe After Effects CC 2020 (v17.x) through CC 2026+ (Strict ECMAScript 3)
  *
  * Architecture:

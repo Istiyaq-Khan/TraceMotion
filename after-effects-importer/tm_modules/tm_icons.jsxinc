@@ -105,9 +105,48 @@ function drawLucideIcon(g, iconName, x, y, sz, variant, fallbackRgba) {
 }
 
 // =========================================================================
-// Vertically Centered Text & Rounded / Superellipse Squircle Path Helpers
+// Safe Cross-Platform ScriptUI Font Loader & Baseline-Normalized Text Helpers
 // =========================================================================
-function computeCenteredTextPosition(metrics, boxX, boxY, boxW, boxH, hAlign, isMacOs) {
+var _tmFontRefHeightCache = {};
+
+function makeSafeUiFont(winFamily, macFamily, isBold, sizePt) {
+    var isMac = (typeof $.os !== "undefined" && String($.os).indexOf("Mac") >= 0);
+    var style;
+    if (typeof ScriptUI !== "undefined" && ScriptUI.FontStyle) {
+        style = isBold ? ScriptUI.FontStyle.BOLD : ScriptUI.FontStyle.REGULAR;
+    } else {
+        style = isBold ? "Bold" : "Regular";
+    }
+    var families = isMac
+        ? [macFamily || "Helvetica Neue", "Helvetica", "Arial"]
+        : [winFamily || "Segoe UI", "Verdana", "Arial"];
+    for (var i = 0; i < families.length; i++) {
+        try {
+            var f = ScriptUI.newFont(families[i], style, sizePt);
+            if (f) {
+                try { f._tmKey = families[i] + "_" + (isBold ? "B" : "R") + "_" + sizePt; } catch (eK) {}
+                return f;
+            }
+        } catch (eF) {}
+    }
+    return null;
+}
+
+function measureReferenceLineHeight(g, font) {
+    var fKey = (font && font._tmKey) ? font._tmKey : "default";
+    if (_tmFontRefHeightCache[fKey] !== undefined) {
+        return _tmFontRefHeightCache[fKey];
+    }
+    var refH = 14;
+    try {
+        var rm = g.measureString("Ag", font);
+        if (rm && rm[1] > 4) refH = rm[1];
+    } catch (eM) {}
+    _tmFontRefHeightCache[fKey] = refH;
+    return refH;
+}
+
+function computeCenteredTextPosition(metrics, boxX, boxY, boxW, boxH, hAlign, isMacOs, yNudge) {
     var tw = (metrics && metrics[0] !== undefined) ? metrics[0] : 0;
     var th = (metrics && metrics[1] !== undefined) ? metrics[1] : 14;
     var tx;
@@ -119,15 +158,22 @@ function computeCenteredTextPosition(metrics, boxX, boxY, boxW, boxH, hAlign, is
         tx = Math.max(boxX + 2, Math.round(boxX + (boxW - tw) * 0.5));
     }
     var inkCenterRatio = isMacOs ? 0.54 : 0.70;
-    var ty = Math.round(boxY + (boxH * 0.5) - (th * inkCenterRatio));
+    var nudge = (typeof yNudge === "number") ? yNudge : 0;
+    var ty = Math.round(boxY + (boxH * 0.5) - (th * inkCenterRatio) + nudge);
     return [tx, ty];
 }
 
-function drawCenteredText(g, text, pen, boxX, boxY, boxW, boxH, font, hAlign) {
-    var m = g.measureString(text, font);
+function drawCenteredText(g, text, pen, boxX, boxY, boxW, boxH, font, hAlign, yNudge) {
+    var s = String(text || "");
+    var tw = s.length * 6;
+    try {
+        var m = g.measureString(s, font);
+        if (m && m[0] !== undefined) tw = m[0];
+    } catch (eMs) {}
+    var refH = measureReferenceLineHeight(g, font);
     var isMac = (typeof $.os !== "undefined" && String($.os).indexOf("Mac") >= 0);
-    var pos = computeCenteredTextPosition(m, boxX, boxY, boxW, boxH, hAlign, isMac);
-    g.drawString(text, pen, pos[0], pos[1], font);
+    var pos = computeCenteredTextPosition([tw, refH], boxX, boxY, boxW, boxH, hAlign, isMac, yNudge);
+    g.drawString(s, pen, pos[0], pos[1], font);
 }
 
 function drawRoundedRectPath(g, x, y, w, h, r) {
@@ -209,41 +255,61 @@ function drawSquirclePath(g, x, y, w, h, r) {
 function createLucideButton(parent, bounds, label, iconName, styleOpts) {
     var opts = styleOpts || {};
     var btn = parent.add("button", bounds, "");
+    btn.text = "";
     btn._label = label;
     btn._iconName = iconName || "";
     btn._tone = opts.tone || "secondary"; // primary | secondary | danger | active
     btn._active = !!opts.active;
+    btn._hovered = false;
     if (opts.helpTip) btn.helpTip = opts.helpTip;
+
+    try {
+        btn.addEventListener("mouseover", function () {
+            this._hovered = true;
+            try { this.notify("onDraw"); } catch (eH1) {}
+        });
+        btn.addEventListener("mouseout", function () {
+            this._hovered = false;
+            try { this.notify("onDraw"); } catch (eH2) {}
+        });
+    } catch (eEvB) {}
 
     btn.onDraw = function () {
         try {
             var g = this.graphics;
             var w = (this.size && this.size[0] > 8) ? this.size[0] : (this.bounds ? (this.bounds[2] - this.bounds[0]) : 90);
             var h = (this.size && this.size[1] > 8) ? this.size[1] : (this.bounds ? (this.bounds[3] - this.bounds[1]) : 26);
+            if (w < 8 || h < 8) return;
             var isDisabled = (this.enabled === false);
+            var isHov = !!this._hovered && !isDisabled;
             var fillCol, borderCol, txtCol, iconVariant;
 
             if (isDisabled) {
                 fillCol = [0.135, 0.142, 0.168, 1.0];
                 borderCol = [1.0, 1.0, 1.0, 0.08];
-                txtCol = [0.48, 0.52, 0.60, 1.0];
+                txtCol = [0.50, 0.54, 0.62, 1.0];
                 iconVariant = "slate";
             } else if (this._tone === "primary" || this._active) {
-                fillCol = [0.145, 0.388, 0.922, 1.0];
-                borderCol = [0.42, 0.68, 1.0, 1.0];
+                fillCol = isHov ? [0.180, 0.435, 0.960, 1.0] : [0.145, 0.388, 0.922, 1.0];
+                borderCol = isHov ? [0.56, 0.78, 1.0, 1.0] : [0.42, 0.68, 1.0, 1.0];
                 txtCol = [1.0, 1.0, 1.0, 1.0];
                 iconVariant = "white";
             } else if (this._tone === "danger") {
-                fillCol = [0.45, 0.12, 0.14, 1.0];
-                borderCol = [0.94, 0.36, 0.38, 0.85];
-                txtCol = [1.0, 0.88, 0.88, 1.0];
+                fillCol = isHov ? [0.54, 0.14, 0.16, 1.0] : [0.45, 0.12, 0.14, 1.0];
+                borderCol = isHov ? [0.98, 0.48, 0.50, 0.95] : [0.94, 0.36, 0.38, 0.85];
+                txtCol = [1.0, 0.90, 0.90, 1.0];
                 iconVariant = "danger";
             } else {
-                fillCol = [0.165, 0.175, 0.205, 1.0];
-                borderCol = [1.0, 1.0, 1.0, 0.16];
-                txtCol = [0.88, 0.91, 0.96, 1.0];
+                fillCol = isHov ? [0.205, 0.218, 0.258, 1.0] : [0.165, 0.175, 0.205, 1.0];
+                borderCol = isHov ? [1.0, 1.0, 1.0, 0.28] : [1.0, 1.0, 1.0, 0.16];
+                txtCol = [0.90, 0.93, 0.98, 1.0];
                 iconVariant = "slate";
             }
+
+            // Clear full control surface to dark-studio panel tone so native Win32 chrome never bleeds through
+            g.newPath();
+            g.rectPath(0, 0, w, h);
+            g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, [0.125, 0.125, 0.140, 1.0]));
 
             drawRoundedRectPath(g, 0, 0, w - 1, h - 1, 5);
             g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, fillCol));
@@ -251,21 +317,30 @@ function createLucideButton(parent, bounds, label, iconName, styleOpts) {
             g.strokePath(g.newPen(g.PenType.SOLID_COLOR, borderCol, 1));
 
             var fnt = opts.font || g.font;
-            var textStr = this._label || "";
+            var textStr = String(this._label || "");
             var hasIcon = !!this._iconName && w >= 42;
             var iconSz = (h >= 30) ? 14 : 12;
             var gap = (hasIcon && textStr.length > 0) ? 5 : 0;
-            var tm = textStr.length > 0 ? g.measureString(textStr, fnt) : [0, 14];
-            var totalContentW = (hasIcon ? iconSz : 0) + gap + tm[0];
+            var textW = textStr.length * 6;
+            if (textStr.length > 0) {
+                try {
+                    var tm = g.measureString(textStr, fnt);
+                    if (tm && tm[0] !== undefined) textW = tm[0];
+                } catch (eTm) {}
+            }
+            var totalContentW = (hasIcon ? iconSz : 0) + gap + textW;
             var startX = Math.max(5, Math.round((w - totalContentW) * 0.5));
 
             if (hasIcon) {
                 drawLucideIcon(g, this._iconName, startX, Math.round((h - iconSz) * 0.5), iconSz, iconVariant, txtCol);
             }
             if (textStr.length > 0) {
+                g.newPath();
+                var isMac = (typeof $.os !== "undefined" && String($.os).indexOf("Mac") >= 0);
+                var btnYNudge = isMac ? 0 : -2;
                 var tx0 = hasIcon ? (startX + iconSz + gap) : 0;
                 var availW = hasIcon ? Math.max(18, w - tx0 - 4) : w;
-                drawCenteredText(g, textStr, g.newPen(g.PenType.SOLID_COLOR, txtCol, 1), tx0, 0, availW, h, fnt, hasIcon ? "left" : "center");
+                drawCenteredText(g, textStr, g.newPen(g.PenType.SOLID_COLOR, txtCol, 1), tx0, 0, availW, h, fnt, hasIcon ? "left" : "center", btnYNudge);
             }
         } catch (eBtn) {}
     };

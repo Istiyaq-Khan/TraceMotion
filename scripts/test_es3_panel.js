@@ -29,8 +29,10 @@ function makeDimension(w, h) {
 }
 
 function makeControl(type, bounds, text) {
-    const initW = bounds ? (bounds[2] - bounds[0]) : 120;
-    const initH = bounds ? (bounds[3] - bounds[1]) : 22;
+    const hasExplicitBounds = Array.isArray(bounds) && bounds.length === 4;
+    const initW = hasExplicitBounds ? (bounds[2] - bounds[0]) : -1;
+    const initH = hasExplicitBounds ? (bounds[3] - bounds[1]) : -1;
+    const drawLog = [];
     const ctrl = {
         type: type,
         text: text || "",
@@ -39,23 +41,30 @@ function makeControl(type, bounds, text) {
         enabled: true,
         items: [],
         selection: null,
-        bounds: bounds ? bounds.slice() : [0, 0, initW, initH],
+        bounds: hasExplicitBounds ? bounds.slice() : undefined,
         preferredSize: makeDimension(initW, initH),
         minimumSize: makeDimension(40, 18),
         maximumSize: makeDimension(4000, 4000),
-        size: makeDimension(initW, initH),
+        // Mirror real AE 2020 ScriptUI: controls without explicit bounds start with size === undefined before layout!
+        size: hasExplicitBounds ? makeDimension(initW, initH) : undefined,
         margins: [0, 0, 0, 0],
         spacing: 4,
         orientation: 'column',
         children: [],
+        _drawLog: drawLog,
         graphics: {
             font: {},
             BrushType: { SOLID_COLOR: 1 },
             PenType: { SOLID_COLOR: 1 },
             newBrush: () => ({}),
             newPen: () => ({}),
-            measureString: (s) => [String(s || "").length * 6, 18],
-            drawString: () => {},
+            // Simulate Windows AE 2020 returning different raw heights for strings with vs without descenders
+            measureString: (s) => {
+                const str = String(s || "");
+                const hasDesc = /[gjpqy]/.test(str);
+                return [str.length * 6, hasDesc ? 18 : 14];
+            },
+            drawString: (s, pen, x, y) => { drawLog.push({ text: s, x: x, y: y }); },
             drawImage: () => {},
             newPath: () => {},
             moveTo: () => {},
@@ -67,7 +76,12 @@ function makeControl(type, bounds, text) {
             ellipsePath: () => {}
         },
         addEventListener: function () {},
-        notify: function () {},
+        notify: function (evName) {
+            if (evName === 'onDraw' && typeof ctrl.onDraw === 'function') {
+                ctrl.onDraw();
+            }
+        },
+        update: function () {},
         removeAll: function () {
             ctrl.items = [];
             ctrl.selection = null;
@@ -104,22 +118,37 @@ function makeControl(type, bounds, text) {
 
     ctrl.layout = {
         layout: function () {
-            let yCursor = 0;
-            let maxW = ctrl.preferredSize[0] || 120;
+            const maxAllowedH = (ctrl.maximumSize && ctrl.maximumSize[1] >= 0) ? ctrl.maximumSize[1] : 4000;
+            if (maxAllowedH === 0) {
+                ctrl.preferredSize = makeDimension(ctrl.preferredSize[0] > 0 ? ctrl.preferredSize[0] : 120, 0);
+                ctrl.bounds = [0, 0, ctrl.preferredSize[0], 0];
+                ctrl.size = makeDimension(ctrl.preferredSize[0], 0);
+                return;
+            }
+            const mPad = (typeof ctrl.margins === 'number') ? ctrl.margins * 2 : (Array.isArray(ctrl.margins) ? (ctrl.margins[1] + ctrl.margins[3]) : 0);
+            let yCursor = (typeof ctrl.margins === 'number') ? ctrl.margins : (Array.isArray(ctrl.margins) ? ctrl.margins[1] : 0);
+            let maxW = (ctrl.preferredSize && ctrl.preferredSize[0] > 0) ? ctrl.preferredSize[0] : 120;
             for (const ch of ctrl.children) {
                 if (ch.visible === false) continue;
-                if (ch.layout) ch.layout.layout();
-                const cw = ch.preferredSize[0] || 120;
-                const chH = ch.preferredSize[1] || 20;
+                if (ch.layout && ch.children.length > 0) ch.layout.layout();
+                const chMaxH = (ch.maximumSize && ch.maximumSize[1] >= 0) ? ch.maximumSize[1] : 4000;
+                const cw = (ch.preferredSize && ch.preferredSize[0] > 0) ? ch.preferredSize[0] : 120;
+                const chH = chMaxH === 0 ? 0 : ((ch.preferredSize && ch.preferredSize[1] >= 0) ? ch.preferredSize[1] : 20);
                 if (ctrl.orientation === 'column') {
                     ch.bounds = [0, yCursor, cw, yCursor + chH];
                     ch.size = makeDimension(cw, chH);
-                    yCursor += chH + (typeof ctrl.spacing === 'number' ? ctrl.spacing : 4);
+                    if (chH > 0) {
+                        yCursor += chH + (typeof ctrl.spacing === 'number' ? ctrl.spacing : 4);
+                    }
                     if (cw > maxW) maxW = cw;
+                } else {
+                    ch.bounds = [0, 0, cw, chH];
+                    ch.size = makeDimension(cw, chH);
                 }
             }
             if (ctrl.orientation === 'column' && ctrl.children.length > 0) {
-                ctrl.preferredSize = makeDimension(ctrl.preferredSize[0] || maxW, Math.max(24, yCursor));
+                const totalH = Math.min(maxAllowedH, Math.max(24, yCursor + Math.round(mPad * 0.5)));
+                ctrl.preferredSize = makeDimension((ctrl.preferredSize && ctrl.preferredSize[0] > 0) ? ctrl.preferredSize[0] : maxW, totalH);
             }
         },
         resize: function () {}
@@ -186,7 +215,8 @@ const mockContext = {
     ScriptUI: {
         BrushType: { SOLID_COLOR: 1 },
         PenType: { SOLID_COLOR: 1 },
-        newFont: function () { return {}; },
+        FontStyle: { REGULAR: 0, BOLD: 1, ITALIC: 2, BOLDITALIC: 3 },
+        newFont: function (name, style, size) { return { name: name, style: style, size: size }; },
         newImage: function () { return {}; }
     },
     Panel: function () {},
@@ -235,7 +265,8 @@ for (const w of widths) {
         win._selectTab('setup');
         win._layoutResponsive();
         const vpWSetup = refs.scrollViewport.bounds[2] - refs.scrollViewport.bounds[0];
-        assert(refs.autoCard.preferredSize[0] >= vpWSetup - 4, `At width ${w}, autoCard must fill setup viewport`);
+        assert(refs.srcCard.preferredSize[0] >= vpWSetup - 4 && refs.srcCard.bounds && (refs.srcCard.bounds[3] - refs.srcCard.bounds[1]) > 40, `At width ${w}, srcCard must render visibly with non-collapsed height`);
+        assert(refs.autoCard.preferredSize[0] >= vpWSetup - 4 && refs.autoCard.bounds && (refs.autoCard.bounds[3] - refs.autoCard.bounds[1]) > 60, `At width ${w}, autoCard must fill setup viewport with non-collapsed height`);
         assert(refs.zDepthSlider.preferredSize[0] > 60, `At width ${w}, zDepthSlider must expand`);
 
         win._selectTab('cursor');
@@ -249,6 +280,8 @@ for (const w of widths) {
         const vpWWb = refs.scrollViewport.bounds[2] - refs.scrollViewport.bounds[0];
         const wbW = refs.tabWebcam.bounds[2] - refs.tabWebcam.bounds[0];
         assert(Math.abs(wbW - vpWWb) <= 2, `At width ${w}, tabWebcam width (${wbW}) must match viewport (${vpWWb})`);
+        assert(refs.wbSrcCard && refs.wbSrcCard.bounds && (refs.wbSrcCard.bounds[3] - refs.wbSrcCard.bounds[1]) > 35, `At width ${w}, wbSrcCard must render visibly`);
+        assert(refs.wbAnimCard && refs.wbAnimCard.bounds && (refs.wbAnimCard.bounds[3] - refs.wbAnimCard.bounds[1]) > 60, `At width ${w}, wbAnimCard must render visibly`);
         assert(refs.wbWidthSlider.preferredSize[0] > 40, `At width ${w}, wbWidthSlider must expand`);
 
         win._selectTab('captions');
@@ -256,6 +289,8 @@ for (const w of widths) {
         const vpWCap = refs.scrollViewport.bounds[2] - refs.scrollViewport.bounds[0];
         const capW = refs.tabCaptions.bounds[2] - refs.tabCaptions.bounds[0];
         assert(Math.abs(capW - vpWCap) <= 2, `At width ${w}, tabCaptions width (${capW}) must match viewport (${vpWCap})`);
+        assert(refs.engCard && refs.engCard.bounds && (refs.engCard.bounds[3] - refs.engCard.bounds[1]) > 80, `At width ${w}, engCard must render visibly`);
+        assert(refs.styleCard && refs.styleCard.bounds && (refs.styleCard.bounds[3] - refs.styleCard.bounds[1]) > 80, `At width ${w}, styleCard must render visibly`);
         assert(refs.modelActionBtn.preferredSize[0] >= vpWCap - 24, `At width ${w}, Download/Delete button must fill captions card`);
     } else {
         assert(refs.tabBar.visible === false, 'Tab bar must hide in wide 2-column mode');
@@ -327,5 +362,30 @@ win._selectTab('setup');
 win._layoutResponsive();
 assert((win._refs.previewCanvas.bounds[3] - win._refs.previewCanvas.bounds[1]) === 38, 'Short dock must compact preview canvas to 38px');
 
+// 7. Verify consistent button baseline Y across descender ("Update") vs non-descender ("Reset") labels
+win._refs.btnUpdate._drawLog.length = 0;
+win._refs.btnReset._drawLog.length = 0;
+win._refs.btnUpdate.notify('onDraw');
+win._refs.btnReset.notify('onDraw');
+assert(win._refs.btnUpdate._drawLog.length === 1 && win._refs.btnReset._drawLog.length === 1, 'Update and Reset buttons must draw labels cleanly');
+assert(
+    win._refs.btnUpdate._drawLog[0].y === win._refs.btnReset._drawLog[0].y,
+    `Update (${win._refs.btnUpdate._drawLog[0].y}) and Reset (${win._refs.btnReset._drawLog[0].y}) must share identical vertical baseline`
+);
+
+// 8. Verify Setup accordion toggle & Captions Local <-> Cloud switching never crash
+win._refs.setupCtrls.accBtn.onClick();
+assert(win._state.accExpanded === true, 'Setup accordion should expand cleanly');
+win._refs.setupCtrls.accBtn.onClick();
+assert(win._state.accExpanded === false, 'Setup accordion should collapse cleanly');
+
+win._selectTab('captions');
+win._refs.engDropdown.selection = 2; // Cloud API
+win._refs.engDropdown.onChange();
+assert(win._state.capRuntime === 'cloud' && win._refs.cloudGrp.visible === true && win._refs.localGrp.visible === false, 'Captions Cloud toggle should show cloudGrp');
+win._refs.engDropdown.selection = 0; // Parakeet
+win._refs.engDropdown.onChange();
+assert(win._state.capRuntime === 'parakeet' && win._refs.localGrp.visible === true && win._refs.cloudGrp.visible === false, 'Captions Local toggle should restore localGrp');
+
 fs.rmSync(tmpAppData, { recursive: true, force: true });
-console.log(`ES3 Modular Bundle (${loadedFiles.length} files), 5-Tab Responsive Layout, Lucide Icons & Download->Delete State Tests PASSED!`);
+console.log(`ES3 Modular Bundle (${loadedFiles.length} files), 5-Tab Responsive Layout, AE 2020 Pre-Layout Guards, Lucide Icons & Download->Delete State Tests PASSED!`);

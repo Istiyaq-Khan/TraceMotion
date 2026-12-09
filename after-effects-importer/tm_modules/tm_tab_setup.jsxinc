@@ -29,7 +29,7 @@ function buildSetupTab(ui) {
 
     var videoPathInput = vidRow.add("edittext", undefined, "");
     videoPathInput.alignment = ["fill", "center"];
-    videoPathInput.preferredSize.height = 24;
+    videoPathInput.preferredSize = [120, 24];
     videoPathInput.minimumSize = [60, 24];
     videoPathInput.helpTip = "Path to screen recording (.mp4, .mkv, .mov, .webm)";
 
@@ -69,7 +69,7 @@ function buildSetupTab(ui) {
             if (sidecars.captionsFile) extraTags.push("captions");
             syncText.text = "Paired: " + sidecars.cursorJsonFile.name + (extraTags.length > 0 ? (" (+" + extraTags.join(", ") + ")") : "");
         } else {
-            syncText.text = "No .cursor.json found — click Relink";
+            syncText.text = "No .cursor.json found - click Relink";
         }
         if (typeof h.onSidecarsDiscovered === "function") {
             h.onSidecarsDiscovered(sidecars);
@@ -122,12 +122,12 @@ function buildSetupTab(ui) {
     zDepthRow.spacing = 6;
 
     var zDepthLbl = zDepthRow.add("statictext", undefined, "Zoom Depth:");
-    zDepthLbl.preferredSize.width = 74;
+    zDepthLbl.preferredSize = [74, 18];
     var zDepthSlider = zDepthRow.add("slider", undefined, Math.round(st.currentZoomScale * 100), 120, 320);
     zDepthSlider.alignment = ["fill", "center"];
     zDepthSlider.minimumSize = [40, 18];
     var zDepthValTxt = zDepthRow.add("statictext", undefined, st.currentZoomScale.toFixed(2) + "x");
-    zDepthValTxt.preferredSize.width = 40;
+    zDepthValTxt.preferredSize = [40, 18];
 
     zDepthSlider.onChanging = function () {
         st.currentZoomScale = zDepthSlider.value / 100.0;
@@ -200,7 +200,7 @@ function buildSetupTab(ui) {
     st.accExpanded = false;
     var accBtn = tabSetup.add("button", undefined, "Fine-Tune Physics & Sync  [+]");
     accBtn.alignment = ["fill", "center"];
-    accBtn.preferredSize.height = 24;
+    accBtn.preferredSize = [120, 24];
 
     var accBody = tabSetup.add("group");
     accBody.orientation = "column";
@@ -208,7 +208,7 @@ function buildSetupTab(ui) {
     accBody.spacing = 4;
     accBody.margins = [6, 2, 6, 4];
     accBody.visible = false;
-    accBody.maximumSize.height = 0;
+    try { accBody.maximumSize = [4000, 0]; } catch (eAccInit) {}
 
     var chkAutoStates = accBody.add("checkbox", undefined, "Auto Cursor States (I-beam, pointer, hand)");
     chkAutoStates.value = st.optAutoStates;
@@ -231,12 +231,12 @@ function buildSetupTab(ui) {
     syncOffRow.alignChildren = ["fill", "center"];
     syncOffRow.spacing = 6;
     var syncOffLbl = syncOffRow.add("statictext", undefined, "Sync Offset:");
-    syncOffLbl.preferredSize.width = 70;
+    syncOffLbl.preferredSize = [70, 18];
     var syncOffSlider = syncOffRow.add("slider", undefined, st.currentSyncOffsetMs, -1000, 1000);
     syncOffSlider.alignment = ["fill", "center"];
     syncOffSlider.minimumSize = [40, 18];
     var syncOffVal = syncOffRow.add("statictext", undefined, st.currentSyncOffsetMs + "ms");
-    syncOffVal.preferredSize.width = 44;
+    syncOffVal.preferredSize = [44, 18];
     syncOffSlider.onChanging = function () {
         st.currentSyncOffsetMs = Math.round(syncOffSlider.value / 10) * 10;
         syncOffVal.text = st.currentSyncOffsetMs + "ms";
@@ -246,7 +246,7 @@ function buildSetupTab(ui) {
     accBtn.onClick = function () {
         st.accExpanded = !st.accExpanded;
         accBody.visible = st.accExpanded;
-        accBody.maximumSize.height = st.accExpanded ? 1000 : 0;
+        try { accBody.maximumSize = [4000, st.accExpanded ? 1000 : 0]; } catch (eAccT) {}
         accBtn.text = st.accExpanded ? "Fine-Tune Physics & Sync  [-]" : "Fine-Tune Physics & Sync  [+]";
         h.layoutResponsive();
     };

@@ -37,12 +37,12 @@ function buildCursorTab(ui) {
     cSizeRow.alignChildren = ["fill", "center"];
     cSizeRow.spacing = 6;
     var cSizeLbl = cSizeRow.add("statictext", undefined, "Cursor Size:");
-    cSizeLbl.preferredSize.width = 74;
+    cSizeLbl.preferredSize = [74, 18];
     var cSizeSlider = cSizeRow.add("slider", undefined, st.currentCursorSize, 50, 200);
     cSizeSlider.alignment = ["fill", "center"];
     cSizeSlider.minimumSize = [40, 18];
     var cSizeValTxt = cSizeRow.add("statictext", undefined, st.currentCursorSize + "%");
-    cSizeValTxt.preferredSize.width = 40;
+    cSizeValTxt.preferredSize = [40, 18];
     cSizeSlider.onChanging = function () {
         st.currentCursorSize = Math.round(cSizeSlider.value);
         cSizeValTxt.text = st.currentCursorSize + "%";

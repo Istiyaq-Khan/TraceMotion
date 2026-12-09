@@ -100,11 +100,11 @@ function buildUI(thisObj) {
     state.stageClickPos.hasRipple = (state.currentRippleColor !== "none");
 
     var fonts = {
-        hud: ScriptUI.newFont("dialog", "BOLD", 9),
-        tabBold: ScriptUI.newFont("dialog", "BOLD", 10),
-        tabReg: ScriptUI.newFont("dialog", "REGULAR", 10),
-        bold10: ScriptUI.newFont("dialog", "BOLD", 10),
-        reg9: ScriptUI.newFont("dialog", "REGULAR", 9)
+        hud: makeSafeUiFont("Segoe UI", "Helvetica Neue", true, 9),
+        tabBold: makeSafeUiFont("Segoe UI", "Helvetica Neue", true, 10),
+        tabReg: makeSafeUiFont("Segoe UI", "Helvetica Neue", false, 10),
+        bold10: makeSafeUiFont("Segoe UI", "Helvetica Neue", true, 10),
+        reg9: makeSafeUiFont("Segoe UI", "Helvetica Neue", false, 9)
     };
 
     // Cached preview images
@@ -130,23 +130,25 @@ function buildUI(thisObj) {
 
     // 1. Sticky Interactive Preview Canvas
     var previewCanvas = win.add("customview", [0, 0, 330, 128]);
-    previewCanvas.helpTip = "Live Studio Preview — click anywhere to test ripple & cursor placement";
+    previewCanvas.helpTip = "Live Studio Preview - click anywhere to test ripple & cursor placement";
 
     function redrawPreview() {
         try { previewCanvas.notify("onDraw"); } catch (eR) {}
+        try { win.update(); } catch (eU) {}
     }
 
     previewCanvas.onDraw = function () {
         var g = this.graphics;
-        var w = this.size[0], h = this.size[1];
+        var w = (this.size && this.size[0] > 10) ? this.size[0] : (this.bounds ? (this.bounds[2] - this.bounds[0]) : 320);
+        var h = (this.size && this.size[1] > 10) ? this.size[1] : (this.bounds ? (this.bounds[3] - this.bounds[1]) : 124);
         if (w < 10 || h < 10) return;
         var bgBrush = g.newBrush(g.BrushType.SOLID_COLOR, [0.09, 0.095, 0.11, 1]);
         var borderPen = g.newPen(g.PenType.SOLID_COLOR, [0.22, 0.24, 0.29, 1], 1);
         g.newPath(); g.rectPath(0, 0, w, h); g.fillPath(bgBrush);
 
-        var hudLabel = state.currentZoomScale.toFixed(2) + "x • " + state.currentCursorKey + " • " + getWallpaperMeta(state.currentBgKey).label;
-        if (state.wbEnabled) hudLabel += " • Cam";
-        if (state.capEnabled) hudLabel += " • CC";
+        var hudLabel = state.currentZoomScale.toFixed(2) + "x \u2022 " + state.currentCursorKey + " \u2022 " + getWallpaperMeta(state.currentBgKey).label;
+        if (state.wbEnabled) hudLabel += " \u2022 Cam";
+        if (state.capEnabled) hudLabel += " \u2022 CC";
 
         // Compact ribbon mode when dock is short or ultra-narrow
         if (h <= 46 || w < 220) {
@@ -259,16 +261,22 @@ function buildUI(thisObj) {
             g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, [1, 1, 1, 1]));
         }
 
-        // Top HUD badge
-        var hudW = Math.min(w - 14, Math.max(120, Math.round(hudLabel.length * 5.6 + 16)));
+        // Top HUD badge (tightly measured width)
+        var hudTextW = hudLabel.length * 5.6;
+        try {
+            var hm = g.measureString(hudLabel, fonts.hud);
+            if (hm && hm[0] > 10) hudTextW = hm[0];
+        } catch (eHm) {}
+        var hudW = Math.min(w - 14, Math.max(80, Math.round(hudTextW + 18)));
         drawRoundedRectPath(g, 6, 5, hudW, 18, 5);
         g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, [0.07, 0.08, 0.11, 0.84]));
-        drawCenteredText(g, hudLabel, g.newPen(g.PenType.SOLID_COLOR, [0.92, 0.94, 0.98, 1], 1), 11, 5, hudW - 10, 18, fonts.hud, "left");
+        drawCenteredText(g, hudLabel, g.newPen(g.PenType.SOLID_COLOR, [0.92, 0.94, 0.98, 1], 1), 13, 5, hudW - 14, 18, fonts.hud, "left");
     };
 
     try {
         previewCanvas.addEventListener("mousedown", function (ev) {
-            var w = previewCanvas.size[0], h = previewCanvas.size[1];
+            var w = (previewCanvas.size && previewCanvas.size[0] > 10) ? previewCanvas.size[0] : (previewCanvas.bounds ? (previewCanvas.bounds[2] - previewCanvas.bounds[0]) : 0);
+            var h = (previewCanvas.size && previewCanvas.size[1] > 10) ? previewCanvas.size[1] : (previewCanvas.bounds ? (previewCanvas.bounds[3] - previewCanvas.bounds[1]) : 0);
             if (w > 20 && h > 46) {
                 state.stageClickPos.x = clampNum(ev.clientX / w, 0.12, 0.88);
                 state.stageClickPos.y = clampNum(ev.clientY / h, 0.18, 0.84);
@@ -278,12 +286,10 @@ function buildUI(thisObj) {
         });
     } catch (eEv) {}
 
-    // 2. Responsive 5-Tab Bar with Lucide Icons
-    var tabBar = win.add("group");
-    tabBar.orientation = "column";
-    tabBar.alignChildren = ["fill", "top"];
-    tabBar.spacing = 4;
-    tabBar.margins = [8, 6, 8, 4];
+    // 2. Responsive 5-Tab Bar with Lucide Icons (explicit pixel bounds, no AutoLayout fight)
+    var tabBar = win.add("group", [0, 128, 350, 194]);
+    tabBar.spacing = 0;
+    tabBar.margins = 0;
 
     var tabDefs = [
         { id: "setup", label: "Setup", icon: "sliders-horizontal" },
@@ -307,18 +313,16 @@ function buildUI(thisObj) {
         tabButtons.push(tb);
     }
 
-    // 3. Scrollable Body Viewport
-    var bodyHost = win.add("group");
-    bodyHost.orientation = "row";
-    bodyHost.alignChildren = ["left", "top"];
+    // 3. Scrollable Body Viewport (explicit bounds; avoids AE 2020 stack/row layout fights)
+    var bodyHost = win.add("group", [8, 194, 342, 600]);
     bodyHost.spacing = 0;
     bodyHost.margins = 0;
 
-    var scrollViewport = bodyHost.add("group", [0, 0, 320, 420]);
-    scrollViewport.orientation = "stack";
+    var scrollViewport = bodyHost.add("group", [0, 0, 320, 406]);
+    scrollViewport.spacing = 0;
     scrollViewport.margins = 0;
 
-    var vScrollBar = bodyHost.add("scrollbar", [0, 0, 14, 420], 0, 0, 100);
+    var vScrollBar = bodyHost.add("scrollbar", [320, 0, 334, 406], 0, 0, 100);
     vScrollBar.visible = false;
 
     var helpers = {};
@@ -332,17 +336,31 @@ function buildUI(thisObj) {
     };
 
     function setCtrlBoxWidth(ctrl, w, h) {
-        var cw = Math.max(24, Math.round(w));
-        if (typeof h === "number") {
-            ctrl.preferredSize = [cw, h];
-            ctrl.size = [cw, h];
-            if (ctrl.bounds && ctrl.bounds.length === 4) {
-                ctrl.bounds = [ctrl.bounds[0], ctrl.bounds[1], ctrl.bounds[0] + cw, ctrl.bounds[1] + h];
+        if (!ctrl) return;
+        try {
+            var cw = Math.max(24, Math.round(w));
+            if (typeof h === "number") {
+                var ch = Math.max(0, Math.round(h));
+                ctrl.preferredSize = [cw, ch];
+                if (ctrl.preferredSize && typeof ctrl.preferredSize === "object") {
+                    ctrl.preferredSize.width = cw;
+                    ctrl.preferredSize.height = ch;
+                }
+                if (ch === 0) {
+                    try { ctrl.maximumSize = [cw, 0]; } catch (eZ) {}
+                } else {
+                    try { ctrl.maximumSize = [cw, Math.max(ch, 4000)]; } catch (eX) {}
+                }
+            } else {
+                // Auto-height container (panel/group): fix width, let AutoLayoutManager compute height
+                try { ctrl.maximumSize = [cw, 4000]; } catch (eM) {}
+                ctrl.preferredSize = [cw, -1];
+                if (ctrl.preferredSize && typeof ctrl.preferredSize === "object") {
+                    ctrl.preferredSize.width = cw;
+                    ctrl.preferredSize.height = -1;
+                }
             }
-        } else {
-            ctrl.preferredSize[0] = cw;
-            ctrl.size[0] = cw;
-        }
+        } catch (eBox) {}
     }
 
     function setRowEqualButtons(rowGrp, btns, totalW, gap, btnH) {
@@ -375,12 +393,10 @@ function buildUI(thisObj) {
         if (captionsTab.onSidecars) captionsTab.onSidecars(sidecars);
     };
 
-    // 4. Pinned Bottom Action Bar with Lucide Icons
-    var bottomBar = win.add("group");
-    bottomBar.orientation = "row";
-    bottomBar.alignChildren = ["fill", "center"];
-    bottomBar.spacing = 6;
-    bottomBar.margins = [8, 6, 8, 8];
+    // 4. Pinned Bottom Action Bar with Lucide Icons (explicit bounds, no AutoLayout fight)
+    var bottomBar = win.add("group", [0, 606, 350, 650]);
+    bottomBar.spacing = 0;
+    bottomBar.margins = 0;
 
     var btnGenerate = createLucideButton(bottomBar, [0, 0, 140, 30], "Generate Rig", "sparkles", {
         tone: "primary", font: fonts.tabBold,
@@ -488,33 +504,81 @@ function buildUI(thisObj) {
         refreshPreviewAssets(); redrawPreview();
     };
 
-    // Scroll positioning helper
+    // Scroll positioning & AE 2020 reliable height measurement helpers
     var currentScrollY = 0;
     var maxScrollY = 0;
     var isWideMode = false;
+    var tabHeights = { setup: 420, cursor: 225, frame: 270, webcam: 580, captions: 540 };
+    var lastNarrowVpW = 320;
+    var lastWideColW = 260;
+
+    function getFallbackTabHeight(tabId) {
+        if (tabId === "setup") return state.accExpanded ? 560 : 420;
+        if (tabId === "cursor") return 225;
+        if (tabId === "frame") return 270;
+        if (tabId === "webcam") return 580;
+        if (tabId === "captions") return 540;
+        return 360;
+    }
+
+    function measureSectionHeight(tabObj, targetW, fallbackH) {
+        var grp = tabObj.group;
+        try {
+            tabObj.layout(targetW);
+            try { grp.maximumSize = [targetW, 4000]; } catch (eM) {}
+            grp.preferredSize = [targetW, -1];
+            grp.bounds = [0, 0, targetW, fallbackH];
+            try { grp.layout.layout(true); } catch (eL) {}
+            try { grp.layout.resize(); } catch (eR) {}
+
+            var prefH = (grp.preferredSize && grp.preferredSize[1] > 24) ? Math.round(grp.preferredSize[1]) : 0;
+            var maxChildBottom = 0;
+            if (grp.children && grp.children.length > 0) {
+                for (var ci = 0; ci < grp.children.length; ci++) {
+                    var ch = grp.children[ci];
+                    if (!ch || ch.visible === false) continue;
+                    if (ch.bounds && ch.bounds.length === 4 && ch.bounds[3] > maxChildBottom) {
+                        maxChildBottom = ch.bounds[3];
+                    }
+                }
+            }
+            var measured = Math.max(prefH, maxChildBottom > 24 ? (maxChildBottom + 10) : 0);
+            if (measured > 24) return measured;
+        } catch (eMH) {}
+        return fallbackH;
+    }
+
+    function applySectionLayout(tabObj, x0, y0, targetW, targetH) {
+        var grp = tabObj.group;
+        tabObj.layout(targetW);
+        try { grp.maximumSize = [targetW, Math.max(targetH, 4000)]; } catch (eM2) {}
+        try { grp.preferredSize = [targetW, targetH]; } catch (eP2) {}
+        grp.bounds = [x0, y0, x0 + targetW, y0 + targetH];
+        try { grp.layout.layout(true); } catch (eL2) {}
+        try { grp.layout.resize(); } catch (eR2) {}
+    }
 
     function applyScrollPosition() {
         var offset = -Math.round(currentScrollY);
         if (isWideMode) {
-            var leftY = offset;
-            var setupH = Math.max(240, setupTab.group.preferredSize[1] || 360);
-            var wbH = Math.max(240, webcamTab.group.preferredSize[1] || 380);
-            setupTab.group.bounds = [0, leftY, setupTab.group.bounds[2] - setupTab.group.bounds[0], leftY + setupH];
-            webcamTab.group.bounds = [0, leftY + setupH + 10, webcamTab.group.bounds[2] - webcamTab.group.bounds[0], leftY + setupH + 10 + wbH];
+            var colGap = 12;
+            var colW = lastWideColW;
+            var setupH = tabHeights.setup;
+            var wbH = tabHeights.webcam;
+            applySectionLayout(setupTab, 0, offset, colW, setupH);
+            applySectionLayout(webcamTab, 0, offset + setupH + 10, colW, wbH);
 
-            var rx = (setupTab.group.bounds[2] - setupTab.group.bounds[0]) + 12;
-            var rw = cursorTab.group.bounds[2] - cursorTab.group.bounds[0];
-            var curH = Math.max(160, cursorTab.group.preferredSize[1] || 200);
-            var frH = Math.max(200, frameTab.group.preferredSize[1] || 250);
-            var capH = Math.max(280, captionsTab.group.preferredSize[1] || 440);
-            cursorTab.group.bounds = [rx, offset, rx + rw, offset + curH];
-            frameTab.group.bounds = [rx, offset + curH + 10, rx + rw, offset + curH + 10 + frH];
-            captionsTab.group.bounds = [rx, offset + curH + frH + 20, rx + rw, offset + curH + frH + 20 + capH];
+            var rx = colW + colGap;
+            var curH = tabHeights.cursor;
+            var frH = tabHeights.frame;
+            var capH = tabHeights.captions;
+            applySectionLayout(cursorTab, rx, offset, colW, curH);
+            applySectionLayout(frameTab, rx, offset + curH + 10, colW, frH);
+            applySectionLayout(captionsTab, rx, offset + curH + frH + 20, colW, capH);
         } else {
-            var activeGrp = allTabs[activeTabId].group;
-            var ah = Math.max(160, activeGrp.preferredSize[1] || 360);
-            var aw = activeGrp.bounds[2] - activeGrp.bounds[0];
-            activeGrp.bounds = [0, offset, aw, offset + ah];
+            var actObj = allTabs[activeTabId];
+            var ah = tabHeights[activeTabId] || getFallbackTabHeight(activeTabId);
+            applySectionLayout(actObj, 0, offset, lastNarrowVpW, ah);
         }
     }
 
@@ -546,7 +610,7 @@ function buildUI(thisObj) {
         // 1. Preview Canvas height
         var previewH = (H < 380 || W < 220) ? 38 : clampNum(Math.round(H * 0.21), 88, 152);
         previewCanvas.bounds = [0, 0, W, previewH];
-        previewCanvas.size = [W, previewH];
+        try { previewCanvas.size = [W, previewH]; } catch (ePS) {}
         previewCanvas.preferredSize = [W, previewH];
 
         // 2. Tab Bar (hidden in wide mode, 1-row >= 370px, 2-row < 370px)
@@ -566,7 +630,6 @@ function buildUI(thisObj) {
                 for (var i5 = 0; i5 < 5; i5++) {
                     var thisW5 = (i5 === 4) ? (W - padX - x5) : bw5;
                     tabButtons[i5].bounds = [x5, 5, x5 + thisW5, 5 + btnH];
-                    tabButtons[i5].size = [thisW5, btnH];
                     x5 += thisW5 + btnGap;
                 }
             } else {
@@ -577,15 +640,12 @@ function buildUI(thisObj) {
                 for (var i3 = 0; i3 < 3; i3++) {
                     var w3 = (i3 === 2) ? (W - padX - x3) : bw3;
                     tabButtons[i3].bounds = [x3, 5, x3 + w3, 5 + btnH];
-                    tabButtons[i3].size = [w3, btnH];
                     x3 += w3 + btnGap;
                 }
                 var bw2 = Math.floor((innerW - btnGap) / 2);
                 tabButtons[3].bounds = [padX, 5 + btnH + 4, padX + bw2, 5 + btnH * 2 + 4];
-                tabButtons[3].size = [bw2, btnH];
                 var w2r = innerW - bw2 - btnGap;
                 tabButtons[4].bounds = [padX + bw2 + btnGap, 5 + btnH + 4, padX + bw2 + btnGap + w2r, 5 + btnH * 2 + 4];
-                tabButtons[4].size = [w2r, btnH];
             }
         }
 
@@ -595,59 +655,67 @@ function buildUI(thisObj) {
         bottomBar.bounds = [0, bottomY, W, bottomY + bottomH];
         var genW = Math.max(90, Math.round(innerW * 0.48));
         var smW = Math.max(48, Math.floor((innerW - genW - 12) / 2));
-        btnGenerate.bounds = [padX, 6, padX + genW, 36]; btnGenerate.size = [genW, 30];
-        btnUpdate.bounds = [padX + genW + 6, 6, padX + genW + 6 + smW, 36]; btnUpdate.size = [smW, 30];
+        btnGenerate.bounds = [padX, 6, padX + genW, 36];
+        btnUpdate.bounds = [padX + genW + 6, 6, padX + genW + 6 + smW, 36];
         var rstW = Math.max(46, innerW - genW - smW - 12);
-        btnReset.bounds = [padX + genW + smW + 12, 6, padX + genW + smW + 12 + rstW, 36]; btnReset.size = [rstW, 30];
+        btnReset.bounds = [padX + genW + smW + 12, 6, padX + genW + smW + 12 + rstW, 36];
 
         // 4. Body Viewport & Tab Layouts
         var bodyY = previewH + tabBarH;
         var bodyH = Math.max(40, bottomY - bodyY);
         var sbW = 14;
-        var vpW = Math.max(180, innerW - sbW - 4);
+        var vpWithSbW = Math.max(180, innerW - sbW - 4);
         bodyHost.bounds = [padX, bodyY, W - padX, bodyY + bodyH];
 
         var contentH = 0;
         var tabKeys = ["setup", "cursor", "frame", "webcam", "captions"];
         if (isWideMode) {
             var colGap = 12;
-            var colW = Math.max(250, Math.floor((vpW - colGap) / 2));
+            var testColW = Math.max(250, Math.floor((innerW - colGap) / 2));
             for (var wk = 0; wk < tabKeys.length; wk++) {
-                var tg = allTabs[tabKeys[wk]];
-                tg.group.visible = true;
-                tg.layout(colW);
-                try { tg.group.layout.layout(true); } catch (eLW) {}
-                tg.group.bounds = [0, 0, colW, Math.max(160, tg.group.preferredSize[1] || 280)];
+                var wKey = tabKeys[wk];
+                allTabs[wKey].group.visible = true;
+                tabHeights[wKey] = measureSectionHeight(allTabs[wKey], testColW, getFallbackTabHeight(wKey));
             }
-            var leftH = (setupTab.group.preferredSize[1] || 360) + (webcamTab.group.preferredSize[1] || 380) + 16;
-            var rightH = (cursorTab.group.preferredSize[1] || 200) + (frameTab.group.preferredSize[1] || 250) + (captionsTab.group.preferredSize[1] || 440) + 28;
+            var leftH = tabHeights.setup + tabHeights.webcam + 16;
+            var rightH = tabHeights.cursor + tabHeights.frame + tabHeights.captions + 28;
             contentH = Math.max(leftH, rightH);
         } else {
             for (var nk = 0; nk < tabKeys.length; nk++) {
                 allTabs[tabKeys[nk]].group.visible = (tabKeys[nk] === activeTabId);
             }
-            var act = allTabs[activeTabId];
-            act.layout(vpW);
-            try { act.group.layout.layout(true); } catch (eLN) {}
-            contentH = Math.max(160, act.group.preferredSize[1] || 320);
-            act.group.bounds = [0, 0, vpW, contentH];
+            tabHeights[activeTabId] = measureSectionHeight(allTabs[activeTabId], innerW, getFallbackTabHeight(activeTabId));
+            contentH = tabHeights[activeTabId];
         }
 
-        // Reclaim scrollbar width if content fits
+        // Show scrollbar only when content overflows bodyH; re-measure with reduced width if scrolling
         var needsScroll = (contentH > bodyH + 4);
-        var finalVpW = needsScroll ? vpW : innerW;
-        if (!needsScroll && !isWideMode) {
-            var actFit = allTabs[activeTabId];
-            actFit.layout(finalVpW);
-            try { actFit.group.layout.layout(true); } catch (eLF) {}
-            actFit.group.bounds = [0, 0, finalVpW, Math.max(160, actFit.group.preferredSize[1] || 320)];
+        var finalVpW = needsScroll ? vpWithSbW : innerW;
+        if (isWideMode) {
+            lastWideColW = Math.max(250, Math.floor((finalVpW - 12) / 2));
+            if (needsScroll) {
+                for (var wk2 = 0; wk2 < tabKeys.length; wk2++) {
+                    var wKey2 = tabKeys[wk2];
+                    tabHeights[wKey2] = measureSectionHeight(allTabs[wKey2], lastWideColW, getFallbackTabHeight(wKey2));
+                }
+                contentH = Math.max(
+                    tabHeights.setup + tabHeights.webcam + 16,
+                    tabHeights.cursor + tabHeights.frame + tabHeights.captions + 28
+                );
+            }
+        } else {
+            lastNarrowVpW = finalVpW;
+            if (needsScroll) {
+                tabHeights[activeTabId] = measureSectionHeight(allTabs[activeTabId], finalVpW, getFallbackTabHeight(activeTabId));
+                contentH = tabHeights[activeTabId];
+            }
         }
+
         scrollViewport.bounds = [0, 0, finalVpW, bodyH];
-        scrollViewport.size = [finalVpW, bodyH];
         vScrollBar.visible = needsScroll;
         if (needsScroll) {
             vScrollBar.bounds = [finalVpW + 4, 0, finalVpW + 4 + sbW, bodyH];
-            maxScrollY = Math.max(0, contentH - bodyH);
+            maxScrollY = Math.max(1, contentH - bodyH + 8);
             vScrollBar.minvalue = 0;
             vScrollBar.maxvalue = maxScrollY;
             currentScrollY = clampNum(currentScrollY, 0, maxScrollY);
@@ -655,12 +723,21 @@ function buildUI(thisObj) {
         } else {
             maxScrollY = 0;
             currentScrollY = 0;
+            vScrollBar.value = 0;
         }
         applyScrollPosition();
+
+        for (var dr = 0; dr < tabButtons.length; dr++) {
+            try { tabButtons[dr].notify("onDraw"); } catch (eTbD) {}
+        }
+        try { btnGenerate.notify("onDraw"); } catch (eB1) {}
+        try { btnUpdate.notify("onDraw"); } catch (eB2) {}
+        try { btnReset.notify("onDraw"); } catch (eB3) {}
         redrawPreview();
     }
     helpers.layoutResponsive = layoutResponsive;
 
+    win.onShow = function () { layoutResponsive(); };
     win.onResizing = win.onResize = function () { layoutResponsive(); };
     win._layoutResponsive = layoutResponsive;
     win._selectTab = selectTab;

@@ -81,9 +81,9 @@ function buildFrameTab(ui) {
 
     var radRow = tabFrame.add("group");
     radRow.orientation = "row"; radRow.alignChildren = ["fill", "center"]; radRow.spacing = 6;
-    var radLbl = radRow.add("statictext", undefined, "Corner Radius:"); radLbl.preferredSize.width = 84;
+    var radLbl = radRow.add("statictext", undefined, "Corner Radius:"); radLbl.preferredSize = [84, 18];
     var radSlider = radRow.add("slider", undefined, st.currentCornerRadius, 0, 48); radSlider.minimumSize = [40, 18];
-    var radValTxt = radRow.add("statictext", undefined, st.currentCornerRadius + "px"); radValTxt.preferredSize.width = 38;
+    var radValTxt = radRow.add("statictext", undefined, st.currentCornerRadius + "px"); radValTxt.preferredSize = [38, 18];
     radSlider.onChanging = function () {
         st.currentCornerRadius = Math.round(radSlider.value);
         radValTxt.text = st.currentCornerRadius + "px";
@@ -93,9 +93,9 @@ function buildFrameTab(ui) {
 
     var marginRow = tabFrame.add("group");
     marginRow.orientation = "row"; marginRow.alignChildren = ["fill", "center"]; marginRow.spacing = 6;
-    var marginLbl = marginRow.add("statictext", undefined, "Window Margin:"); marginLbl.preferredSize.width = 84;
+    var marginLbl = marginRow.add("statictext", undefined, "Window Margin:"); marginLbl.preferredSize = [84, 18];
     var marginSlider = marginRow.add("slider", undefined, st.currentMargin, 0, 25); marginSlider.minimumSize = [40, 18];
-    var marginValTxt = marginRow.add("statictext", undefined, st.currentMargin + "%"); marginValTxt.preferredSize.width = 38;
+    var marginValTxt = marginRow.add("statictext", undefined, st.currentMargin + "%"); marginValTxt.preferredSize = [38, 18];
     marginSlider.onChanging = function () {
         st.currentMargin = Math.round(marginSlider.value);
         marginValTxt.text = st.currentMargin + "%";
@@ -105,9 +105,9 @@ function buildFrameTab(ui) {
 
     var shRow = tabFrame.add("group");
     shRow.orientation = "row"; shRow.alignChildren = ["fill", "center"]; shRow.spacing = 6;
-    var shLbl = shRow.add("statictext", undefined, "Drop Shadow:"); shLbl.preferredSize.width = 84;
+    var shLbl = shRow.add("statictext", undefined, "Drop Shadow:"); shLbl.preferredSize = [84, 18];
     var shSlider = shRow.add("slider", undefined, st.currentShadow, 0, 100); shSlider.minimumSize = [40, 18];
-    var shValTxt = shRow.add("statictext", undefined, st.currentShadow + "%"); shValTxt.preferredSize.width = 38;
+    var shValTxt = shRow.add("statictext", undefined, st.currentShadow + "%"); shValTxt.preferredSize = [38, 18];
     shSlider.onChanging = function () {
         st.currentShadow = Math.round(shSlider.value);
         shValTxt.text = st.currentShadow + "%";

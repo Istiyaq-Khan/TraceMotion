@@ -9,10 +9,10 @@
 (function () {
     var results = [];
     function pass(name, detail) {
-        results.push("✅ PASS: " + name + (detail ? " (" + detail + ")" : ""));
+        results.push("[PASS] " + name + (detail ? " (" + detail + ")" : ""));
     }
     function fail(name, detail) {
-        results.push("❌ FAIL: " + name + (detail ? " - " + detail : ""));
+        results.push("[FAIL] " + name + (detail ? " - " + detail : ""));
     }
 
     try {
@@ -52,7 +52,7 @@
             typeof TraceMotion.buildRig === "function" &&
             typeof TraceMotion.buildWebcamRig === "function" &&
             typeof TraceMotion.buildCaptionsRig === "function") {
-            pass("TraceMotion Modular API", "v" + (TraceMotion.VERSION || "2.0.0") + " — buildRig, updateRig, buildWebcamRig, buildCaptionsRig, buildUI exposed");
+            pass("TraceMotion Modular API", "v" + (TraceMotion.VERSION || "2.0.0") + " - buildRig, updateRig, buildWebcamRig, buildCaptionsRig, buildUI exposed");
         } else {
             fail("TraceMotion Modular API", "TraceMotion global namespace or v2.0 rig APIs are missing");
         }
